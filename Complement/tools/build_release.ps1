@@ -78,7 +78,9 @@ try {
             throw 'No complete Python interpreter found. Set TRACE_PYTHON_CMD or run tools\bootstrap.ps1.'
         }
         Write-Host "[release] audit interpreter: $python" -ForegroundColor DarkGray
-        & $python 'Complement\tools\check_docs.py'
+        & $python 'Complement\tools\check_readme_inventory.py' --check
+        if ($LASTEXITCODE -ne 0) { throw 'README inventory audit failed; release was not built.' }
+        & $python 'Complement\tools\check_docs.py' --root .
         if ($LASTEXITCODE -ne 0) { throw 'Documentation link audit failed; release was not built.' }
         & $python 'Complement\TRACE Engine(EDM-Takens CCM)\verify_portable.py' --no-e2e
         if ($LASTEXITCODE -ne 0) { throw 'Portable audit failed; release was not built.' }
@@ -106,10 +108,12 @@ try {
     $required = @(
         'README.md',
         'LICENSE',
+        '.github/workflows/repository-inventory.yml',
         'Complement/tools/build_release.ps1',
         'Complement/tools/clean_runtime.ps1',
         'Complement/tools/check_env.py',
         'Complement/tools/check_docs.py',
+        'Complement/tools/check_readme_inventory.py',
         'Complement/tools/prepare_news_corpus.py',
         'Complement/tools/requirements-news.txt',
         'Complement/tools/warm_semantic_cache.py',

@@ -182,45 +182,100 @@
 
 
 
-## 📂 项目目录
+## 📂 仓库总览（同步校验）
 
-```
-Annals-of-the-Great-Simplicity/
-├── Core-Magician/          ← 核心文献（PDF 经卷）
-├── Base/                   ← Web 前端（DaoPan / VTS / PDF Viewer）
-├── Complement/             ← 技术补充
-│   ├── Docs/               ←    文档中心（架构/部署/调试/数据管道）
-│   └── TRACE Engine(EDM-Takens CCM)/
-│       ├── Models/         ←    模型仓库（权重 → 魔搭托管）
-│       ├── edm-takens/     ←    EDM-Takens CCM 因果推断核心
-│       ├── edm-takens-web/ ←    EDM 引擎 Web 后端与前端
-│       ├── trace-engine/   ←    TRACE 引擎核心（LLaMA 推理 + 反事实分析）
-│       ├── trace-engine-web/ ←  TRACE Web 接口与服务
-│       ├── trace-to-edm/   ←    TRACE → EDM 桥接（文本 → 相空间映射）
-│       └── shared/         ←    共享模块
-├── Miscellanies/           ← 杂集 · 经文附录
-├── Remarks/                ← 札记 · 比修斯书
-└── Obsolete/               ← 旧档（保留参考）
-```
+以下清单区分 **Git 跟踪内容** 与 **本地目录**。Git 结构由脚本直接读取当前 `HEAD`，不是手工猜测；结构、说明或路径发生变化而 README 未同步时，CI 与发布构建都会失败。
 
----
+<!-- README-INVENTORY:START -->
+> 同步边界：Git 条目取自当前 `HEAD`；本地目录只作说明，不进入源码包。 CI 与发布前运行 `python Complement/tools/check_readme_inventory.py --check`，结构或说明漂移时直接失败。
+
+| 路径 | 类型 | 职责 |
+| :--- | :--- | :--- |
+| `.claude/` | 本地目录 | 本地 Codex/Claude 工作配置（不入 Git） |
+| `.gitattributes` | Git 资源 | 跨平台行尾与二进制规则 |
+| `.github/` | Git 目录 | GitHub Actions 配置 |
+| `.github/workflows/` | Git 目录 | CI 工作流：仓库清单与 Complement 校验 |
+| `.gitignore` | Git 资源 | Git 忽略边界 |
+| `Base/` | Git 目录 | SayHelp 静态前端与交互页面 |
+| `Base/CSS/` | Git 目录 | 公共样式 |
+| `Base/IMAGE/` | Git 目录 | 前端图片资源 |
+| `Base/JS/` | Git 目录 | 前端交互脚本 |
+| `Base/Miscellanies/` | Git 目录 | 前端杂项资源 |
+| `Base/Research/` | Git 目录 | 前端研究与展示资源 |
+| `Complement/` | Git 目录 | 因果分析工具链、知识图谱与发布工具 |
+| `Complement/Docs/` | Git 目录 | 系统级文档中心 |
+| `Complement/GraphRAG-神纪图谱/` | Git 目录 | 《神纪》GraphRAG 与 MCP 成品 |
+| `Complement/GraphRAG-神纪图谱/docs/` | Git 目录 | GraphRAG 架构、配置、数据与维护文档 |
+| `Complement/GraphRAG-神纪图谱/graphrag_compat/` | Git 目录 | GraphRAG 兼容层与测试 |
+| `Complement/GraphRAG-神纪图谱/mcp/` | Git 目录 | MCP 服务入口 |
+| `Complement/GraphRAG-神纪图谱/project/` | Git 目录 | GraphRAG 项目数据与索引 |
+| `Complement/GraphRAG-神纪图谱/scripts/` | Git 目录 | 启动、自检、重建与停止脚本 |
+| `Complement/GraphRAG-神纪图谱/visualization/` | Git 目录 | 图谱可视化资源 |
+| `Complement/shared/` | Git 目录 | 跨 Web 服务共享的隧道与运行辅助 |
+| `Complement/tools/` | Git 目录 | 环境、文档、发布、语料与模型工具 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/` | Git 目录 | 五大因果分析项目、模型与研究报告 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/edm-takens/` | Git 目录 | EDM、HAVOK 与 CCM 核心库 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/edm-takens-web/` | Git 目录 | EDM Web 后端与前端 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/Models/` | 本地目录 | 模型配置与本地权重（权重不入 Git） |
+| `Complement/TRACE Engine(EDM-Takens CCM)/shared/` | Git 目录 | TRACE 服务共享主题与鉴权模块 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/trace-engine/` | Git 目录 | TRACE 因果发现与模型推理引擎 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/trace-engine-web/` | Git 目录 | TRACE Web 服务 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/trace-to-edm/` | Git 目录 | TRACE 输出到 EDM 输入的桥接层 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/研究汇报/` | Git 目录 | 系统论文与历史研究归档 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/研究汇报/archive/` | Git 目录 | 历史版本论文 |
+| `Complement/TRACE Engine(EDM-Takens CCM)/研究汇报/news_corpus_2024_auto/` | 本地目录 | 本地新闻语料（不入 Git 与发布包） |
+| `Complement/神纪-注释工程/` | 本地目录 | 本地神纪注释工作区（不入 Git） |
+| `Core-Magician/` | Git 目录 | 核心文献、经卷与研报 |
+| `Core-Magician/研报/` | Git 目录 | 专题研究报告 |
+| `generate-pdf-data.js` | Git 资源 | PDF 索引数据生成脚本 |
+| `LICENSE` | Git 资源 | MIT 许可证 |
+| `Miscellanies/` | Git 目录 | 杂集、经卷附录与效能论证交付包 |
+| `Miscellanies/存在显影/` | 本地目录 | 本地教学与对照材料（不入 Git） |
+| `netlify.toml` | Git 资源 | SayHelp 门户部署配置 |
+| `Obsolete/` | Git 目录 | 旧档与保留参考 |
+| `Obsolete/Behind-The-Scenes/` | Git 目录 | 旧版幕后材料 |
+| `package.json` | Git 资源 | 仓库级 Node 脚本与元数据 |
+| `README.md` | Git 资源 | 仓库总入口与同步总览 |
+| `release/` | 本地目录 | 本地发布包、manifest 与题词记录（不入 Git） |
+| `Remarks/` | Git 目录 | 札记与比修斯书相关文献 |
+| `即在之書 - [心之唱诵].rar` | Git 资源 | 《即在之书》归档包（心之唱诵） |
+| `太易序列 - [名为天国的钥匙].rar` | Git 资源 | 《太易序列》归档包（名为天国的钥匙） |
+| `神纪 - [一前传 + 二部曲 + 三公式 + 二外传 + 二番外].rar` | Git 资源 | 《神纪》合集归档包 |
+<!-- README-INVENTORY:END -->
 
 ### 📦 Complement 项目总览
 
 | 项目 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| **EDM-Takens 引擎** | `TRACE Engine/edm-takens/` | 收敛交叉映射（CCM）因果推断核心计算模块 |
-| **EDM-Takens Web** | `TRACE Engine/edm-takens-web/` | EDM 引擎的 Web 后端与前端 |
-| **TRACE 引擎** | `TRACE Engine/trace-engine/` | LLaMA 微调推理 + 反事实因果分析管道 |
-| **TRACE Web** | `TRACE Engine/trace-engine-web/` | TRACE 引擎的 Web 接口与服务 |
-| **trace-to-edm** | `TRACE Engine/trace-to-edm/` | 文本 → 相空间映射桥接（连接 TRACE 与 EDM）|
-| **模型仓库** | `TRACE Engine/Models/` | 模型配置与权重（权重 → 魔搭托管）|
-| **文档中心** | `Complement/Docs/` | 架构 · 部署 · 调试 · 数据管道（00-README 为入口）|
+| **EDM-Takens 引擎** | `Complement/TRACE Engine(EDM-Takens CCM)/edm-takens/` | 收敛交叉映射（CCM）因果推断核心计算模块 |
+| **EDM-Takens Web** | `Complement/TRACE Engine(EDM-Takens CCM)/edm-takens-web/` | EDM 引擎的 Web 后端与前端 |
+| **TRACE 引擎** | `Complement/TRACE Engine(EDM-Takens CCM)/trace-engine/` | LLaMA 微调推理 + 反事实因果分析管道 |
+| **TRACE Web** | `Complement/TRACE Engine(EDM-Takens CCM)/trace-engine-web/` | TRACE 引擎的 Web 接口与服务 |
+| **trace-to-edm** | `Complement/TRACE Engine(EDM-Takens CCM)/trace-to-edm/` | 文本 → 相空间映射桥接（连接 TRACE 与 EDM） |
+| **GraphRAG 神纪图谱** | `Complement/GraphRAG-神纪图谱/` | Local/Global/Drift/Basic 问答与 MCP 成品 |
+| **模型仓库** | `Complement/TRACE Engine(EDM-Takens CCM)/Models/` | 模型配置与本地权重（权重不入 Git） |
+| **文档中心** | `Complement/Docs/` | 架构、部署、调试、数据管道与维护债务 |
+| **发布工具** | `Complement/tools/` | 环境、文档、语料、运行时清理与发布构建 |
 
-> 六大项目统一位于 `TRACE Engine(EDM-Takens CCM)/` 目录下，构成完整的因果分析与语言模型推理管线；`Complement/Docs/` 提供系统级文档（架构、部署、调试、数据管道），`start_all.bat` / `start_all.ps1` 为全量启动脚本。
+> 五个因果分析项目与 GraphRAG 组成六个可运行成品；`start_all.bat` / `start_all.ps1` 位于 `Complement/`。发布清单位于本地 `release/`，不进入 Git 或源码 ZIP；发布题词同时写入版本 notes 与 annotated tag message。
+
+### 🔁 清单同步与发布校验
+
+```powershell
+# 只检查 README 是否落后于当前 HEAD
+python Complement/tools/check_readme_inventory.py --check
+
+# 结构变化后更新受管清单块
+python Complement/tools/check_readme_inventory.py --write
+
+# 发布前：文档链接、清单同步、便携审计与清洁 ZIP
+cd Complement
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_release.ps1
+```
+
+本机制是 **提交/CI/发布时同步**，不是后台文件监听；因此不会在未提交的本地改动尚未形成 `HEAD` 时虚报“已同步”。
 
 ---
-
 ## 🤖 模型训练：神机与社会 — TRACE 引擎 (Model Training)
 
 本仓库 `Complement/TRACE Engine(EDM-Takens CCM)/Models/` 目录下提供基于 **LLaMA** 架构微调训练的专用语言模型配置与基础模型副本，作为体系在自然语言处理领域的实证探索。此为对外约定的默认模型位置（`trace-engine/Models/` 为引擎内部副本）。
@@ -235,7 +290,7 @@ Annals-of-the-Great-Simplicity/
 
 ### 模型获取
 
-> **模型许可**：本仓库自训练的 `shehui-llama`、`shenji-llama`、`shehui-llama-v4-archive` 采用与项目整体一致的 **MIT License**，详见 [`MODEL_LICENSE.md`](Complement/TRACE%20Engine(EDM-Takens%20CCM)/MODEL_LICENSE.md)。ModelScope 三个自训练模型卡的许可证字段已于 2026-10-18 同步为 MIT。
+> **模型许可**：本仓库自训练的 `shehui-llama`、`shenji-llama`、`shehui-llama-v4-archive` 采用与项目整体一致的 **MIT License**，详见 [`MODEL_LICENSE.md`](<Complement/TRACE Engine(EDM-Takens CCM)/MODEL_LICENSE.md>)。ModelScope 三个自训练模型卡的许可证字段已于 2026-10-18 同步为 MIT。
 
 模型权重文件因超出 GitHub 文件大小限制（100MB），托管于 **魔搭（ModelScope）**。成品根 `Models/` 中保留模型配置文件（`.json`、`.vocab`），权重下载后放置于对应目录：
 
@@ -273,7 +328,7 @@ modelscope download say101/TRACE-Engine-EDM-Takens-CCM-shehui-llama-27m
 > *TRACE Engine* 将文本序列映射至高维相空间，利用 EDM（经验动态建模）框架对语义演化路径进行非线性重构。
 
 ---
-*Last Updated: 2025*
+*Repository index: Git-backed; checked by CI and before every release.*
 *Maintainer: SAY683*
 
 

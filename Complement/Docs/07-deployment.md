@@ -79,7 +79,7 @@ cd "Complement"
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_release.ps1
 ```
 
-脚本要求工作树干净，并先运行 Markdown 相对链接检查与 `verify_portable.py --no-e2e`，随后使用：
+脚本要求工作树干净，并先运行 README 清单同步检查、Markdown 相对链接检查与 `verify_portable.py --no-e2e`，随后使用：
 
 ```text
 git archive HEAD
@@ -103,10 +103,11 @@ GraphRAG 的 `llama-server` 与 bge-m3 GGUF 属于外部运行时依赖。机器
 git status --short
 git diff --check
 python tools\check_env.py
+python tools\check_readme_inventory.py --check
 python "TRACE Engine(EDM-Takens CCM)\verify_portable.py" --no-e2e
 ```
 
-要求：工作树干净、文档相对链接 0 失效、便携审计 0 FAIL、发布 ZIP 的 prohibited-entry 检查为 0，且 manifest 的 SHA256 与 ZIP 一致。
+要求：工作树干净、README 清单与当前 `HEAD` 一致、文档相对链接 0 失效、便携审计 0 FAIL、发布 ZIP 的 prohibited-entry 检查为 0，且 manifest 的 SHA256 与 ZIP 一致。
 
 ## 4. Cloudflare 隧道
 
@@ -196,13 +197,13 @@ Get-NetTCPConnection -State Listen |
 - [ ] 运行相关单元测试与 `browser_smoke.py`
 - [ ] 运行 `git diff --check`
 - [ ] 运行 `verify_portable.py --no-e2e`
-- [ ] 更新受影响的 Docs 与验收记录
+- [ ] 更新受影响的 Docs、README 清单与验收记录
 
 ### 发布前
 
 - [ ] `git status --short` 为空
 - [ ] `clean_runtime.ps1` 无意外运行残留
-- [ ] `build_release.ps1` 成功并记录 SHA256
+- [ ] `build_release.ps1` 成功并记录题词、SHA256 与 manifest
 - [ ] 模型权重作为独立 artifact 校验，不混入源码包
 
 ### 模型更新

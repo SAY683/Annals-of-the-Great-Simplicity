@@ -1,7 +1,7 @@
 # Complement 项目整体说明书
 
 > **Annals of the Great Simplicity — 因果分析工具链 + 神纪知识图谱**
-> 版本：2026-10-18 | 维护状态：活跃
+> 版本：2026-11-29 | 维护状态：活跃（README 清单受 CI 与发布前校验）
 
 ---
 
@@ -80,6 +80,7 @@
 # 用 check_env 中标记为 [OK] 的解释器；本机 Windows 可直接用 py -3.13
 cd "Complement"
 py -3.13 tools\check_env.py
+py -3.13 tools\check_readme_inventory.py --check
 py -3.13 "TRACE Engine(EDM-Takens CCM)\verify_portable.py"
 # 若缺依赖：powershell -File tools\bootstrap.ps1
 
@@ -112,16 +113,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_release.ps1
 
 ## 目录结构
 
-
 ```
 Complement/
 ├── Docs/                          # 本文档集
 ├── GraphRAG-神纪图谱/              # 项目 6: 神纪知识图谱 (GraphRAG + MCP)
 │   ├── docs/                      # 技术文档 (架构/配置/数据/维护/扩展/合规)
+│   ├── graphrag_compat/           # 兼容层与回归测试
 │   ├── mcp/graphrag_mcp.py        # MCP 服务器 (免配置)
 │   ├── project/                   # GraphRAG 项目根 (含已构建索引)
 │   ├── scripts/                   # 一键启动/自检/重建/停止
 │   └── visualization/             # graphml + 图谱全景/核心图
+├── shared/                        # 跨 Web 服务共享的隧道/运行辅助
+├── tools/                         # 环境、文档、发布、语料与模型工具
 ├── start_all.bat / start_all.ps1  # 统一启动脚本
 └── TRACE Engine(EDM-Takens CCM)/
     ├── edm-takens/                # 项目 1: EDM 核心库
@@ -129,7 +132,11 @@ Complement/
     ├── trace-engine/              # 项目 3: TRACE 引擎
     ├── trace-engine-web/          # 项目 4: TRACE Web 服务
     ├── trace-to-edm/              # 项目 5: 桥接层
-    ├── Models/                    # LLaMA 模型目录
+    ├── shared/                    # TRACE 服务共享主题与鉴权
+    ├── 研究汇报/                   # 系统论文与历史研究归档
+    ├── Models/                    # 模型配置与本地权重（权重不入 Git）
     ├── verify_portable.py         # 便携目录验证
     └── sync_product.py            # 同步脚本
 ```
+
+根 README 的受管清单块由 `tools/check_readme_inventory.py --check` 校验；目录结构变化而说明未同步时，CI 与 `build_release.ps1` 均应失败。
