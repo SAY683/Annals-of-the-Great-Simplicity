@@ -130,8 +130,8 @@ TRACE Engine(EDM-Takens CCM)/       <- 便携成品根
 ├── trace-to-edm/                    <- 桥接服务 (端口 3100)
 ├── shared/                          <- 共享资源
 ├── Models/                          <- LLaMA 模型 (SUPER 模式)
-├── 研究汇报/                         <- 论文 + 最近2轮元反思 + 审计报告
-├── verify_portable.py               <- 14 项便携验证
+├── 研究汇报/                         <- 当前系统论文与历史论文归档
+├── verify_portable.py               <- 16 项便携验证（--no-e2e 跳过真实 E2E）
 ├── sync_product.py                  <- 同步脚本
 ├── README.md                        <- 便携目录说明
 ├── PORTABLE_TECHNICAL_GUIDE.md      <- 便携技术指南
@@ -139,8 +139,7 @@ TRACE Engine(EDM-Takens CCM)/       <- 便携成品根
 └── test_cross_project_http.py       <- 跨项目 HTTP 测试
 ```
 
-> **注**: `META_THINKING/` 的完整开发归档不属于发布物；成品目录通过 `研究汇报/` 携带
-> 最近两轮元反思，避免把内部工作状态混入源码包。
+> **注**: 当前便携目录携带系统论文与历史论文归档；`META_THINKING/` 等内部过程材料不作为便携成品。README 所列的实时服务只在用户启动后运行，Markdown 清单/链接检查由提交、CI 和发布流程触发，不做后台文件监听。
 
 ---
 

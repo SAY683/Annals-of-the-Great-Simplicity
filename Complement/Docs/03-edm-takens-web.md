@@ -14,17 +14,16 @@ edm-takens-web/
 │   ├── core/
 │   │   ├── locks.py            # 并发锁 + 目录初始化
 │   │   └── runtime.py          # 运行时配置
-│   ├── edmtakens/              # edm-takens/src/ 的副本
 │   ├── routes/
 │   │   ├── analyze.py          # POST /api/analyze/jobs
 │   │   ├── datasets.py         # 数据集管理
-│   │   └── history.py          # GET /api/history
+│   │   └── history.py          # 历史任务路由
 │   ├── services/
 │   │   ├── file_management.py  # 文件上传/迁移
 │   │   └── summary_builder.py  # 结果摘要构建
 │   ├── workers/
 │   │   └── analysis_worker.py  # 后台任务执行
-│   └── sync_check.py           # 副本同步检查
+│   ├── sync_check.py           # 单一源码布局校验
 ── frontend/
 │   ├── index.html
 │   ├── src/
@@ -69,15 +68,13 @@ edm-takens-web/
 - `_STDOUT_LOCK` — stdout 重定向锁
 - `_MOVE_LOCK` — 文件迁移锁
 
-## 副本同步
+## 算法源码布局
 
-`edmtakens/` 是 `edm-takens/src/` 的副本，通过 `sync_check.py` 验证一致性。
+Web 后端直接从同级 `edm-takens/src/` 导入算法，`backend/edmtakens/` 副本不应存在。`backend/sync_check.py` 检查源码目录、包元数据、必需模块和 `pipeline` 导入；它不是文件哈希同步，也不验证文档语义。
 
-预期差异（白名单）：
-- `_paths.py` — 支持 `EDMTAKENS_DATA_DIR` 环境变量
-- `__init__.py` — 包说明注释不同
-- `enhanced_cross_validate.py` — Web 专用路径适配
-- `environment_check.py` — Web 专用路径检查
+```powershell
+python "edm-takens-web\backend\sync_check.py"
+```
 
 ## 启动
 

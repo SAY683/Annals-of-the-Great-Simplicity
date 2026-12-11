@@ -1,7 +1,7 @@
 # Complement 项目整体说明书
 
 > **Annals of the Great Simplicity — 因果分析工具链 + 神纪知识图谱**
-> 版本：2026-11-29 | 维护状态：活跃（README 清单受 CI 与发布前校验）
+> 版本：2026-12-11 | 维护状态：活跃（根 README 清单、Markdown 相对链接和代码/运行契约分别由 CI/发布门禁检查；不提供文件保存即触发的后台同步）
 
 ---
 
@@ -70,7 +70,7 @@
 
 | 文件 | 内容 |
 |------|------|
-| [五大项目算法模型论文.md](<../TRACE Engine(EDM-Takens CCM)/研究汇报/五大项目算法模型论文.md>) | 6.7.2 系统论文：实现、真实微信公众号试点、性能工程、测试与可复现性评估 |
+| [五大项目算法模型论文.md](<../TRACE Engine(EDM-Takens CCM)/研究汇报/五大项目算法模型论文.md>) | 6.7.2 系统与真实新闻试点历史基线；追加 2026-12-11 的 6.7.5 同步审计与当前工程验证增补 |
 | [五大项目算法模型论文-v1.4-历史.md](<../TRACE Engine(EDM-Takens CCM)/研究汇报/archive/五大项目算法模型论文-v1.4-历史.md>) | v1.4 历史算法叙事，仅作版本归档 |
 
 ## 快速开始
@@ -139,4 +139,4 @@ Complement/
     └── sync_product.py            # 同步脚本
 ```
 
-根 README 的受管清单块由 `tools/check_readme_inventory.py --check` 校验；目录结构变化而说明未同步时，CI 与 `build_release.ps1` 均应失败。
+根 README 的受管清单块由 `tools/check_readme_inventory.py --check` 校验；当前 `HEAD` 的 Git 跟踪目录/根文件变更未同步时，CI 与发布前会失败。`tools/check_docs.py` 只检查 Markdown 相对链接，不检查文档是否与代码语义一致。这里采用提交/CI/发布时校验，不运行后台文件监听器；`sync_product.py` 只在显式指定外置目标目录时构建便携镜像，自包含源码根只做有界临时清理与检查。

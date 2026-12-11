@@ -296,7 +296,7 @@ medium
 
 ### 3.4 edm-takens-web → edm-takens：Python import 契约
 
-**调用方式**：`edm-takens-web` 直接导入唯一的 `edm-takens/src/` 源码；`backend/edmtakens/` 副本已删除，`sync_check.py` 会阻止其复活。
+**调用方式**：`edm-takens-web` 直接导入唯一的 `edm-takens/src/` 源码；`backend/edmtakens/` 副本已删除。`sync_check.py` 检查源码目录、元数据、必需模块和导入能力，并报告副本目录是否复活；CI/便携审计可据退出码阻断验收，Web 运行时自动检查当前只写 CRITICAL 日志，不会终止服务。
 
 **关键模块契约**：
 | 模块 | 入口函数 | 输入 | 输出 |
@@ -307,7 +307,7 @@ medium
 | `edm_auditor.py` | `audit(result)` | Result | `AuditReport` |
 | `final_interpretation.py` | `interpret(result)` | Result | `{narrative, confidence, caveats}` |
 
-**微服务化建议**：当前镜像副本导致代码漂移风险（两份 `pipeline.py`）。Phase 2 应将 `edm-takens` 抽出为独立 pip 包或独立 FastAPI 服务，`edm-takens-web` 通过 `pip install` 或 HTTP 调用消费。
+**微服务化建议**：当前 Web 后端在同一仓库中直接导入 `edm-takens/src/`，不存在源码镜像副本。若未来将其拆出仓库，再评估独立包或 HTTP 服务边界；这属于架构选择，不是当前两份源码漂移问题。
 
 ---
 

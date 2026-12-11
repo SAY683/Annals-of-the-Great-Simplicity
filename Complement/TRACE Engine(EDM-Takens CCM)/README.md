@@ -47,9 +47,8 @@
 │   └── run_tests.py          # 测试入口
 ├── edm-takens-web/           # EDM-TAKENS Web 服务
 │   ├── backend/              # Python 后端 (FastAPI)
-│   │   ├── api.py            # API 路由
-│   │   ├── sync_check.py     # 跨项目同步检查
-│   │   ├── edmtakens/        # 核心库副本 (与 edm-takens/src/ 同步)
+│   │   ├── api.py            # FastAPI API
+│   │   ├── sync_check.py     # 单一源码布局校验
 │   │   └── services/summary_builder.py # 科研披露字段透传
 │   ├── frontend/             # Vite + 原生 JS 前端
 │   │   ├── src/main.js       # 前端渲染 (含 CCM 科研披露)
@@ -177,8 +176,7 @@ cd "TRACE Engine(EDM-Takens CCM)\edm-takens-web\backend"
 python sync_check.py
 ```
 
-检查 `edm-takens/src/` 核心库与 `edm-takens-web/backend/edmtakens/` 副本的 SHA256 一致性，
-以及科研披露字段的存在性。
+检查 `edm-takens/src/` 是唯一算法源码目录、必需模块和 `pyproject.toml` 存在、`pipeline` 可导入，并且 `edm-takens-web/backend/edmtakens/` 副本不存在。该检查不执行文件哈希比较或文档同步。
 
 ## 环境变量
 
@@ -191,7 +189,7 @@ python sync_check.py
 | `TRACE_STAGE_TIMEOUT_MS` | SUPER 模式阶段性进度看门狗超时（毫秒），无 stage 更新则判定 hang | `900000` |
 | `TRACE_SRC_EDM_TAKENS` | EDM-TAKENS 核心库源码目录（sync_product.py 用） | `...\Skill\edm-takens` |
 | `TRACE_SRC_EDM_TAKENS_WEB` | EDM-TAKENS Web 源码目录（sync_product.py 用） | `...\Skill\edm-takens-web` |
-| `EDMTAKENS_DATA_DIR` | EDM-TAKENS Web 副本的数据目录（覆盖默认路径） | `C:\edm-data` |
+| `EDMTAKENS_DATA_DIR` | EDM-TAKENS Web 数据目录覆盖（不是算法副本目录） | `C:\edm-data` |
 
 ## 维护说明
 
@@ -199,17 +197,11 @@ python sync_check.py
 - 同步源目录到本成品目录请使用源端的 `sync_product.py`
 - 遇到目录锁定时，运行 `trace-engine-web/stop_servers.ps1` 清理 stale 进程后再同步
 
-### sync_product.py 自包含布局行为
+### sync_product.py 自包含行为
 
-本成品目录中的 `sync_product.py` 已检测到**自包含布局**（脚本所在目录即成品根，同级有 `trace-engine/` 和 `trace-engine-web/`）。在此布局下运行 `sync_product.py` 时：
+本目录本身同时包含源码与便携运行布局。默认运行 `sync_product.py` 时，只清理 `trace-engine-web/` 根下明确匹配的临时测试文件，并检查关键文件；不会递归清理本目录、迁移或删除根目录内容，也不会改动研究报告和用户任务历史。
 
-- **跳过** trace-engine 和 trace-engine-web 的复制操作（避免 `src == dst` 自我覆盖）
-- **执行** EDM-TAKENS 项目同步（从父级 `Skill/` 目录同步到便携目录，不存在自我覆盖风险）
-- **仅执行保守清理**：删除 `.tmp_*.py` 临时测试文件、`web_*_result*.json` 遗留产物、`__pycache__/`
-- **保留** `work/outputs/` 和 `work/inputs/`（用户历史数据）
-- **验证**关键文件存在性（37 项核心文件 + 模型目录 + 运行时产物计数）
-
-若需从开发布局同步到独立便携目录，请设置 `TRACE_PRODUCT_DIR` 环境变量指向目标目录：
+显式设置 `TRACE_PRODUCT_DIR` 或传入 `--product` 指向**另一处**成品目录时，脚本按独立镜像流程同步。论文源固定为本目录的 `研究汇报/五大项目算法模型论文.md`；同一目录会安全跳过复制。外置镜像是可重新生成的源码镜像，更新前应保留其中需要的用户数据。
 
 ```powershell
 $env:TRACE_PRODUCT_DIR = "C:\path\to\portable"
@@ -233,7 +225,7 @@ python sync_product.py
 11. EDM-TAKENS 项目同步（`edm-takens/` 与 `edm-takens-web/` 在便携目录内完整）
 12. EDM-TAKENS CLI 模块导入（7 个核心算法模块可导入：pipeline/ccm/havok/edm/constants/surrogate/final_interpretation）
 13. EDM-TAKENS 科研披露字段（4 个字段存在：is_strict_confirmatory/methodology_disclaimer/effective_lib_sizes/out_of_sample_used）
-14. EDM-TAKENS 跨项目 sync_check（核心库与 Web 副本 SHA256 一致）
+14. EDM-TAKENS 单一源码布局检查（必需模块/导入通过，Web 算法副本不存在）
 15. BAT 编码合规（无中文 + `chcp 65001`，防止 GBK 命令截断）
 16. **E2E 全链路冒烟**（`smoke_e2e.py`：真实启动三服务，跑通 文本→TRACE→trace-to-edm→EDM，断言轨迹列契约 + EDM 科研披露字段；约 5-15 分钟，可用 `--no-e2e` 或 `SMOKE_E2E_OFF=1` 跳过，node/npm 缺失时 SKIP）
 
@@ -248,7 +240,9 @@ python sync_product.py
 
 ---
 
-## ROUND29 修缮记录（2026-08-02）
+## ROUND29 历史验收记录（2026-08-02）
+
+以下记录是 ROUND29 当时的验证快照，计数与后续 `verify_portable.py` 契约演进不可直接比较；尤其 `sync_check.py 20一致` 不代表当前仍执行算法副本哈希比对。
 
 ROUND28 遗留的 P3-P5 剩余债务已全部收口，旧档案记录已清理：
 
@@ -264,6 +258,6 @@ ROUND28 遗留的 P3-P5 剩余债务已全部收口，旧档案记录已清理�
 - `edm-takens-web/jobs.sqlite`（服务启动时自动重建或回退内存存储）
 - `edm-takens/src/results/` + 2 个运行时 png 图
 
-**验证**: verify_portable.py 14/14 + portable_verify.py 61/61 + sync_check.py 20一致
+**ROUND29 历史验收**：`verify_portable.py` 当时为 14/14，`portable_verify.py` 为 61/61，`sync_check.py` 记录 20 一致。后续脚本已演进为 16 项便携契约与单一源码布局检查；旧数字仅代表当时状态。
 
 技术细节见 [PORTABLE_TECHNICAL_GUIDE.md](PORTABLE_TECHNICAL_GUIDE.md) §2.5。

@@ -3,11 +3,12 @@
 排除运行时产物（outputs, __pycache__, .git, node_modules, work 等）。
 
 路径可通过环境变量覆盖，默认基于脚本自身位置自动推断（无硬编码绝对路径）：
-  TRACE_PRODUCT_DIR  -> 成品目录（必填，未设置时仅打印提示并退出）
+  TRACE_PRODUCT_DIR  -> 外置成品目录（可选；自包含布局下默认只做有界清理与检查）
   TRACE_SRC_ENGINE   -> trace-engine 源码目录（默认从脚本位置推断）
   TRACE_SRC_WEB      -> trace-engine-web 源码目录（默认从脚本位置推断）
   TRACE_SRC_DATA     -> 测试数据目录（默认从脚本位置推断）
 """
+import fnmatch
 import os
 import shutil
 import sys
@@ -31,45 +32,55 @@ def _existing_child_dir(parent: Path, preferred_name: str) -> Path:
     return exact
 
 # P0-03 修复：移除所有硬编码绝对路径，改为基于脚本自身位置推断。
-# 支持两种布局：
+# 支持两种源码布局：
 #   1. 开发布局：脚本在 trace-engine-web/work/sync_product.py
-#      → trace-engine-web = script.parent.parent, trace-engine = script.parent.parent.parent / 'trace-engine'
-#   2. 自包含/便携布局：脚本在成品根 sync_product.py（同级有 trace-engine/ 和 trace-engine-web/）
-#      → 成品根 = script.parent，此时同步操作为自我覆盖，仅用于清理运行时产物
+#      → 从开发源码树向显式目标目录同步
+#   2. 自包含布局：脚本在便携成品根 sync_product.py
+#      → 默认对当前源码树执行有界清理与完整性检查；显式外置目标时构建镜像
 _SCRIPT_PATH = Path(__file__).resolve()
 _SCRIPT_DIR = _SCRIPT_PATH.parent
 
-# 检测是否为自包含布局（脚本所在目录直接包含 trace-engine/ 和 trace-engine-web/）
+# 源码树是否已是便携布局；这与本次目标是否就是源码树是两个概念。
 _SELF_CONTAINED = (_SCRIPT_DIR / 'trace-engine').is_dir() and (_SCRIPT_DIR / 'trace-engine-web').is_dir()
 
 if _SELF_CONTAINED:
-    # 自包含布局：脚本在成品根
     _WEB_ROOT = _SCRIPT_DIR / 'trace-engine-web'
     _SKILLS_ROOT = _SCRIPT_DIR
 else:
-    # 开发布局：脚本在 trace-engine-web/work/sync_product.py
-    _WEB_ROOT = _SCRIPT_PATH.parent.parent  # trace-engine-web/
-    _SKILLS_ROOT = _WEB_ROOT.parent          # .skills/ 或成品根
+    _WEB_ROOT = _SCRIPT_PATH.parent.parent
+    _SKILLS_ROOT = _WEB_ROOT.parent
 
-# 成品目录：必须通过环境变量或命令行参数指定，不再硬编码 fallback
+
+def configure_product(target: str | Path):
+    global product, dst_engine, dst_web, dst_edm_takens, dst_edm_takens_web
+    product = Path(target).expanduser().resolve()
+    dst_engine = product / 'trace-engine'
+    dst_web = product / 'trace-engine-web'
+    dst_edm_takens = product / 'edm-takens'
+    dst_edm_takens_web = product / 'edm-takens-web'
+
+
+def _is_self_contained_target() -> bool:
+    return product.resolve() == _SCRIPT_DIR.resolve()
+
+
 _env_product = os.environ.get('TRACE_PRODUCT_DIR')
 if _env_product:
-    product = Path(_env_product)
+    configure_product(_env_product)
 else:
-    # 自动探测：若当前处于便携布局（.skills 同级有 TRACE Engine(EDM-Takens CCM)），则使用之
     _candidate_portable = _SKILLS_ROOT / 'TRACE Engine(EDM-Takens CCM)'
     if _candidate_portable.exists():
-        product = _candidate_portable
+        configure_product(_candidate_portable)
     elif _SELF_CONTAINED:
-        # 自包含布局：成品目录就是脚本所在目录
-        product = _SCRIPT_DIR
-        print(f'[sync_product] 检测到自包含布局，成品目录 = 脚本所在目录: {product}')
-        print('[sync_product] 警告：自包含布局下同步操作为自我覆盖，仅用于清理运行时产物和验证完整性。')
-        print('[sync_product] 若需从开发布局同步到独立便携目录，请设置 TRACE_PRODUCT_DIR 环境变量。')
+        configure_product(_SCRIPT_DIR)
+        print(f'[sync_product] 检测到自包含源码树: {product}')
+        print('[sync_product] 仅执行有界临时清理与完整性检查；独立镜像请设置 TRACE_PRODUCT_DIR。')
     else:
         print('[sync_product] 错误：TRACE_PRODUCT_DIR 环境变量未设置，且未探测到便携布局。')
         print('[sync_product] 请通过环境变量 TRACE_PRODUCT_DIR 或命令行参数 --product 指定成品目录。')
         sys.exit(2)
+
+_SOURCE_ROOT = _SCRIPT_DIR
 
 # 源码目录：基于脚本位置推断，可被环境变量覆盖
 src_engine = Path(os.environ.get('TRACE_SRC_ENGINE') or (_SKILLS_ROOT / 'trace-engine'))
@@ -94,12 +105,6 @@ if _SELF_CONTAINED:
 
 src_edm_takens = Path(os.environ.get('TRACE_SRC_EDM_TAKENS') or (_dev_skill_root / 'edm-takens'))
 src_edm_takens_web = Path(os.environ.get('TRACE_SRC_EDM_TAKENS_WEB') or (_dev_skill_root / 'edm-takens-web'))
-
-dst_engine = product / 'trace-engine'
-dst_web = product / 'trace-engine-web'
-# ROUND28 新增: 便携目录下的 EDM-TAKENS 目标路径
-dst_edm_takens = product / 'edm-takens'
-dst_edm_takens_web = product / 'edm-takens-web'
 
 # 运行时产物排除模式
 # R45-D 修复 (ROUND45 P0): 新增废话文档排除, 防止"修改记录/变更日志"类文档
@@ -241,7 +246,7 @@ def copy_existing_root_to_engine():
     keep_root = {'verify_portable.py', 'sync_product.py', 'README.md'}
     # trace-to-edm 与 Models 应保留在成品根目录，与 trace-engine、trace-engine-web 同级
     # ROUND28: 新增 edm-takens 和 edm-takens-web 作为同级保留项
-    keep_siblings = {'trace-engine', 'trace-engine-web', 'trace-to-edm', 'edm-takens', 'edm-takens-web', 'shared', 'Models'}
+    keep_siblings = {'trace-engine', 'trace-engine-web', 'trace-to-edm', 'edm-takens', 'edm-takens-web', 'shared', 'Models', '研究汇报'}
     for item in product.iterdir():
         if item.name in keep_siblings or item.name in keep_root:
             continue
@@ -271,10 +276,11 @@ def remove_old_root_after_migration():
         'verify_portable.py', 'sync_product.py', 'README.md',
         # P1 修缮：保护测试脚手架与技术文档
         'PORTABLE_TECHNICAL_GUIDE.md',
+        'MODEL_LICENSE.md',
         'test_mcp_protocol.py',
         'test_cross_project_http.py',
     }
-    keep_siblings = {'trace-engine', 'trace-engine-web', 'trace-to-edm', 'edm-takens', 'edm-takens-web', 'shared', 'Models'}
+    keep_siblings = {'trace-engine', 'trace-engine-web', 'trace-to-edm', 'edm-takens', 'edm-takens-web', 'shared', 'Models', '研究汇报'}
     for item in product.iterdir():
         if item.name in keep_siblings or item.name in keep_root:
             continue
@@ -370,13 +376,15 @@ def copy_models_to_engine():
         _SKILLS_ROOT / 'trace-engine' / 'Models',
         _SKILLS_ROOT / 'trace-engine' / 'models',
     ]
-    src_models = Path(os.environ.get('TRACE_SRC_MODELS', ''))
-    if not src_models.exists():
-        for cand in _candidate_models:
-            if cand.exists() and any(cand.iterdir()):
-                src_models = cand
+    configured_models = os.environ.get('TRACE_SRC_MODELS')
+    src_models = Path(configured_models).expanduser() if configured_models else None
+    if src_models is None or not src_models.is_dir() or not any(src_models.iterdir()):
+        src_models = None
+        for candidate in _candidate_models:
+            if candidate.is_dir() and any(candidate.iterdir()):
+                src_models = candidate
                 break
-    if not src_models.exists() or not any(src_models.iterdir()):
+    if src_models is None:
         print(f'  跳过: 未找到源模型目录 (候选: {[str(c) for c in _candidate_models]})')
         return
 
@@ -394,14 +402,15 @@ def copy_models_to_engine():
         for dst in [dst_models, root_models]:
             target = dst / item.name
             if target.exists():
-                # 仅当目录大小差异较大时才覆盖，避免每次同步都重写大文件
+                # Skip identical-size models; preserve mismatched targets for manual review.
                 src_size = sum(f.stat().st_size for f in item.rglob('*') if f.is_file())
                 dst_size = sum(f.stat().st_size for f in target.rglob('*') if f.is_file())
                 if src_size == dst_size:
                     if dst == dst_models:
                         print(f'  模型已存在且大小一致: {item.name}')
                     continue
-                safe_rmtree(target)
+                print(f'  警告: 模型目录大小不一致，保留现有文件以避免覆盖: {target}')
+                continue
             shutil.copytree(item, target, ignore=engine_ignore)
             if dst == dst_models:
                 size_mb = sum(f.stat().st_size for f in target.rglob('*') if f.is_file()) / 1e6
@@ -450,101 +459,75 @@ def copy_audit_scripts_to_root():
             print(f'  无法复制 {name}: {e}')
 
 
+def _iter_product_tree():
+    for current, dirs, files in os.walk(product):
+        dirs[:] = [name for name in dirs if name not in {'.git', '.venv', 'node_modules'}]
+        yield Path(current), dirs, files
+
+
+def cleanup_self_contained_runtime():
+    patterns = ('.tmp_*.py', '.tmp_*.js', 'web_*_result*.json', 'test_min*.bat')
+    removed = 0
+    for pattern in patterns:
+        for path in dst_web.glob(pattern):
+            if path.is_file():
+                path.unlink()
+                removed += 1
+    print(f'[sync_product] 自包含临时文件清理: {removed} 项')
+
+
 def cleanup_product_pollution():
-    """R44-C 修复 (ROUND44 P0): 同步前清理成品目录所有污染文件.
+    """清理独立镜像中已知运行残留与不应随产品分发的开发记录。
 
-    病灶 (用户反馈 "你删除了，这个无效文件了吗？为什么我总是说一句你才干一件？"):
-      R43 仅修正了 sync_research_reports() 不再同步 META_THINKING,
-      但未清理成品目录已存在的污染残留 (Docs/META_THINKING/、__pycache__/).
-      且缺少主动清理机制, 导致每次同步后污染仍残留.
-
-    R45-D 扩展 (ROUND45 P0): 新增废话文档清理.
-    病灶 (用户反馈 "成品目录有必要说我们修改了什么之类的吗？完全是废话"):
-      成品目录只呈现最好的状态和可解释性, 不记录"我们改了什么".
-      CHANGELOG/VERSIONS/AUDIT_CHANGELOG/SYNC_REPORT/diff_report/
-      optimization_potentials/secret_adoption_audit 等都是废话文档.
-
-    修复策略 (主动清理, 而非被动响应):
-      在 main() 开头 (所有同步操作之前) 主动扫描并清理:
-      1. Docs/META_THINKING/ 目录 (内部进度归档, 违反"开箱即用"语义)
-      2. 所有 ROUND*_META_THINKING.md 文件 (散落的进度归档)
-      3. 所有 ROUND*_AUDIT.md 文件 (内部审计报告)
-      4. 所有 __pycache__/ 目录 (运行时产物, 违反便携打包约束)
-      5. 所有 *.pyc 文件 (运行时产物)
-      6. 废话文档: CHANGELOG.md / VERSIONS.md / META_AUDIT_CHANGELOG.md /
-         DOC_SYNC_REPORT.md / *_diff_report.md / *_optimization_potentials.md /
-         secret_adoption_audit.md (修改记录/变更日志, 非可解释性)
-
-    设计原则: "应清尽清" — 成品目录只包含用户需要的最终产物,
-    内部迭代进度保留在工作目录 Docs/META_THINKING/ 即可.
+    只操作 product 内部；遍历跳过 .git、虚拟环境和 node_modules。
+    自包含源码树不会调用此函数。
     """
     print('\n[R45] 主动清理成品目录污染文件 (开箱即用语义保障)')
     removed_count = 0
 
-    # 1. 清理 Docs/META_THINKING/ 目录
-    docs_meta = product.parent / 'Docs' / 'META_THINKING'
-    # 也清理成品目录内部的 Docs/META_THINKING/ (如果存在)
-    docs_meta_internal = product / 'Docs' / 'META_THINKING'
-    for target in [docs_meta, docs_meta_internal]:
-        if target.exists() and target.is_dir():
-            try:
-                file_count = sum(1 for _ in target.rglob('*') if _.is_file())
-                safe_rmtree(target)
-                print(f'  [OK] 删除内部进度归档: {target} ({file_count} 个文件)')
-                removed_count += file_count
-            except Exception as e:
-                print(f'  [FAIL] 无法删除 {target}: {e}')
-
-    # 2. 清理所有 ROUND*_META_THINKING.md 和 ROUND*_AUDIT.md 文件
-    round_patterns = ['ROUND*_META_THINKING.md', 'ROUND*_AUDIT.md']
-    for pattern in round_patterns:
-        for f in product.rglob(pattern):
-            try:
-                f.unlink()
-                print(f'  [OK] 删除进度文件: {f.name}')
-                removed_count += 1
-            except Exception as e:
-                print(f'  [FAIL] 无法删除 {f}: {e}')
-
-    # 3. 清理所有 __pycache__/ 目录
-    for pycache in product.rglob('__pycache__'):
-        if pycache.is_dir():
-            try:
-                file_count = sum(1 for _ in pycache.iterdir() if _.is_file())
-                safe_rmtree(pycache)
-                print(f'  [OK] 删除运行时缓存: {pycache} ({file_count} 个文件)')
-                removed_count += file_count
-            except Exception as e:
-                print(f'  [FAIL] 无法删除 {pycache}: {e}')
-
-    # 4. 清理所有 .pyc 文件 (散落的, 不在 __pycache__ 目录中的)
-    for pyc in product.rglob('*.pyc'):
+    docs_meta = product / 'Docs' / 'META_THINKING'
+    if docs_meta.is_dir():
         try:
-            pyc.unlink()
-            print(f'  [OK] 删除运行时文件: {pyc.name}')
-            removed_count += 1
+            file_count = sum(1 for path in docs_meta.rglob('*') if path.is_file())
+            safe_rmtree(docs_meta)
+            print(f'  [OK] 删除目标内进度归档: {docs_meta} ({file_count} 个文件)')
+            removed_count += file_count
         except Exception as e:
-            print(f'  [FAIL] 无法删除 {pyc}: {e}')
+            print(f'  [FAIL] 无法清理 {docs_meta}: {e}')
 
-    # 5. R45-D 新增: 清理废话文档 (修改记录/变更日志/版本记录/内部审计)
-    # 成品目录只呈现最好的状态和可解释性, 不记录"我们改了什么"
-    pollution_doc_patterns = [
-        'CHANGELOG.md',           # 变更日志
-        'VERSIONS.md',            # 版本记录
-        'META_AUDIT_CHANGELOG.md',  # 元审计变更日志
-        'DOC_SYNC_REPORT.md',     # 文档同步报告
-        '*_diff_report.md',       # diff报告 (DEPRECATED演进报告)
-        '*_optimization_potentials.md',  # 优化潜力 (DEPRECATED)
-        'secret_adoption_audit.md',  # 内部审计报告
-    ]
-    for pattern in pollution_doc_patterns:
-        for f in product.rglob(pattern):
+    pollution_doc_patterns = (
+        'ROUND*_META_THINKING.md',
+        'ROUND*_AUDIT.md',
+        '*.pyc',
+        'CHANGELOG.md',
+        'VERSIONS.md',
+        'META_AUDIT_CHANGELOG.md',
+        'DOC_SYNC_REPORT.md',
+        '*_diff_report.md',
+        '*_optimization_potentials.md',
+        'secret_adoption_audit.md',
+    )
+    for current, dirs, files in _iter_product_tree():
+        if '__pycache__' in dirs:
+            target = current / '__pycache__'
             try:
-                f.unlink()
-                print(f'  [OK] 删除废话文档: {f.name}')
+                file_count = sum(1 for path in target.iterdir() if path.is_file())
+                safe_rmtree(target)
+                dirs.remove('__pycache__')
+                print(f'  [OK] 删除运行时缓存: {target} ({file_count} 个文件)')
+                removed_count += file_count
+            except Exception as e:
+                print(f'  [FAIL] 无法清理 {target}: {e}')
+        for name in files:
+            if not any(fnmatch.fnmatchcase(name, pattern) for pattern in pollution_doc_patterns):
+                continue
+            path = current / name
+            try:
+                path.unlink()
+                print(f'  [OK] 清理匹配文件: {path}')
                 removed_count += 1
             except Exception as e:
-                print(f'  [FAIL] 无法删除 {f}: {e}')
+                print(f'  [FAIL] 无法清理 {path}: {e}')
 
     if removed_count == 0:
         print('  无污染文件需清理')
@@ -553,40 +536,21 @@ def cleanup_product_pollution():
 
 
 def sync_research_reports():
-    """R36-B 修复 (ROUND36 P1): 同步研究汇报到便携目录.
+    """将仓库内最终论文同步到独立便携镜像。"""
+    paper_src = _SCRIPT_DIR / '研究汇报' / '五大项目算法模型论文.md'
+    if not paper_src.is_file():
+        print(f'  跳过: 未找到研究论文 {paper_src}')
+        return
 
-    R43 修正 (ROUND43 P0): 成品目录只保留最终研究成果 (论文),
-    不再同步内部进度文件 (ROUND*_META_THINKING.md / ROUND*_AUDIT.md).
-    病灶: 原版将开发进度归档 (META_THINKING) 同步到成品目录, 污染了
-    成品目录的"开箱即用"语义 — 成品目录应只包含用户需要的最终产物,
-    内部迭代进度保留在工作目录 Docs/META_THINKING/ 即可.
-
-    同步内容 (R43 修正后):
-      - 五大项目算法模型论文.md (最新版本, 唯一同步项)
-    """
-    print('\n[R43] 同步研究汇报到便携目录 (仅论文, 不含进度文件)')
-    # Docs/ 在开发目录的父级 (研发测试/Docs/)
-    src_docs = _SCRIPT_DIR.parent / 'Docs'
-    # 研究汇报复制到便携目录根级
     dst_reports = product / '研究汇报'
-
-    if not src_docs.exists():
-        print('  Docs/ 目录不存在, 跳过研究汇报同步')
+    paper_dst = dst_reports / paper_src.name
+    if paper_src.resolve() == paper_dst.resolve():
+        print(f'  跳过同路径论文: {paper_src}')
         return
 
     dst_reports.mkdir(parents=True, exist_ok=True)
-
-    # 论文 (唯一同步项)
-    paper_src = src_docs / '五大项目算法模型论文' / '五大项目算法模型论文.md'
-    if paper_src.exists():
-        shutil.copy2(paper_src, dst_reports / paper_src.name)
-        print(f'  ✓ {paper_src.name}')
-
-    # R43 修正: 不再同步 ROUND*_META_THINKING.md 和 ROUND33_F_AUDIT.md
-    # 这些是内部进度归档, 保留在工作目录 Docs/META_THINKING/ 即可,
-    # 不应污染成品目录的"开箱即用"语义.
-
-    print(f'  研究汇报同步完成: {dst_reports}')
+    shutil.copy2(paper_src, paper_dst)
+    print(f'  已同步研究论文: {paper_dst}')
 
 
 def sync_edm_takens_projects():
@@ -725,6 +689,7 @@ def _verify_self_contained_integrity():
         dst_web / 'middleware' / 'auth.js',
         # ROUND28 新增: EDM-TAKENS 核心库关键文件
         dst_edm_takens / 'src' / 'pipeline.py',
+        dst_edm_takens / 'pyproject.toml',
         dst_edm_takens / 'src' / 'ccm_causality.py',
         dst_edm_takens / 'src' / 'sovereign_havok.py',
         dst_edm_takens / 'src' / '_numpy_edm.py',
@@ -736,8 +701,6 @@ def _verify_self_contained_integrity():
         dst_edm_takens_web / 'backend' / 'api.py',
         dst_edm_takens_web / 'backend' / 'sync_check.py',
         dst_edm_takens_web / 'backend' / 'services' / 'summary_builder.py',
-        dst_edm_takens_web / 'backend' / 'edmtakens' / 'pipeline.py',
-        dst_edm_takens_web / 'backend' / 'edmtakens' / 'ccm_causality.py',
         dst_edm_takens_web / 'frontend' / 'src' / 'main.js',
         dst_edm_takens_web / 'frontend' / 'src' / 'style.css',
         dst_edm_takens_web / 'frontend' / 'index.html',
@@ -747,12 +710,33 @@ def _verify_self_contained_integrity():
     for f in critical_files:
         if not f.exists():
             missing.append(str(f.relative_to(product)))
-    if missing:
-        print(f'  ⚠ 缺失关键文件 ({len(missing)}):')
-        for m in missing:
-            print(f'    - {m}')
+    duplicate_copy = dst_edm_takens_web / 'backend' / 'edmtakens'
+    if duplicate_copy.exists():
+        missing.append(str(duplicate_copy.relative_to(product)) + ' (duplicate algorithm copy)')
+    source_layout_check = dst_edm_takens_web / 'backend' / 'sync_check.py'
+    if not source_layout_check.is_file():
+        missing.append('edm-takens-web/backend/sync_check.py is not a file')
     else:
-        print(f'  ✓ 关键文件全部存在 ({len(critical_files)} 项)')
+        try:
+            check = subprocess.run(
+                [sys.executable, str(source_layout_check), '--quiet'],
+                cwd=source_layout_check.parent,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if check.returncode != 0:
+                missing.append('edm-takens-web/backend/sync_check.py failed: ' + (check.stdout or check.stderr).strip())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            missing.append(f'edm-takens-web/backend/sync_check.py could not run: {exc}')
+    if missing:
+        print(f'  [FAIL] 缺失或违规关键项 ({len(missing)}):')
+        for item in missing:
+            print(f'    - {item}')
+        return False
+
+    print(f'  [OK] 关键文件全部存在且无算法副本 ({len(critical_files)} 项)')
+    print(f'  [OK] {check.stdout.strip()}')
 
     # 检查模型目录
     models_dir = dst_engine / 'models'
@@ -777,86 +761,39 @@ def _verify_self_contained_integrity():
             print(f'  ⚠ work/outputs 历史文件过多: {n_outputs} 项（建议清理）')
         else:
             print(f'  ✓ work/outputs: {n_outputs} 项')
+    return True
+
+
+def copy_product_readme_to_root():
+    candidates = (
+        src_web / 'work' / 'README_PRODUCT.md',
+        _SCRIPT_DIR / 'README_PRODUCT.md',
+        _SCRIPT_DIR / 'trace-engine-web' / 'work' / 'README_PRODUCT.md',
+    )
+    destination = product / 'README.md'
+    for source in candidates:
+        if source.is_file() and source.resolve() != destination.resolve():
+            shutil.copy2(source, destination)
+            print(f'  已复制产品 README: {destination}')
+            return
+    print(f'  跳过产品 README: 未找到 README_PRODUCT.md')
 
 
 def main():
     print('=== 同步到成品目录 ===')
     print(f'成品目录: {product}')
 
-    # R44-C 修复 (ROUND44 P0): 同步前主动清理成品目录所有污染文件.
-    # 病灶: R43 仅修正了不再同步 META_THINKING, 但未清理已存在的污染残留.
-    # 修复: 每次同步前主动扫描并清理 __pycache__、ROUND*_META_THINKING.md、
-    #       ROUND*_AUDIT.md、Docs/META_THINKING/ 等污染, 保障"开箱即用"语义.
-    cleanup_product_pollution()
-
-    # P1 修复 (2026-07-30 审计): 自包含布局下 src == dst，自我覆盖会导致数据丢失。
-    # 自包含布局下仅执行保守清理和验证，跳过所有复制操作。
-    # ROUND28 例外: EDM-TAKENS 项目的源 (Skill/) 与目标 (便携目录) 不同,
-    # 因此即使在自包含布局下也需同步 EDM-TAKENS 项目.
-    if _SELF_CONTAINED:
-        print('\n[自包含布局] 检测到成品目录 = 脚本所在目录，仅执行保守清理和验证。')
-        print('  跳过: 迁移根内容、覆盖 trace-engine、覆盖 trace-engine-web（避免自我覆盖）')
-
-        # 保守清理：仅删除临时测试文件和遗留产物，不删除用户历史数据
-        print('\n[清理] 删除临时测试文件 (.tmp_*.py)')
-        tmp_patterns = ['.tmp_*.py', '.tmp_*.js']
-        tmp_removed = 0
-        for pat in tmp_patterns:
-            for f in dst_web.glob(pat):
-                try:
-                    f.unlink()
-                    tmp_removed += 1
-                    print(f'  删除: {f.name}')
-                except Exception as e:
-                    print(f'  无法删除 {f.name}: {e}')
-        if tmp_removed == 0:
-            print('  无临时文件需清理')
-
-        print('\n[清理] 删除遗留产物 (web_*_result*.json, test_min*.bat)')
-        legacy_patterns = ['web_*_result*.json', 'test_min*.bat', '18)']
-        legacy_removed = 0
-        for pat in legacy_patterns:
-            for f in dst_web.glob(pat):
-                try:
-                    f.unlink()
-                    legacy_removed += 1
-                    print(f'  删除: {f.name}')
-                except Exception as e:
-                    print(f'  无法删除 {f.name}: {e}')
-        if legacy_removed == 0:
-            print('  无遗留产物需清理')
-
-        # 注意: 不删除 work/outputs 和 work/uploads，这些是用户历史数据
-        print('\n[保留] work/outputs 和 work/uploads（用户历史数据）')
-
-        print('\n[清理] 清理 trace-engine 遗留文件')
-        remove_legacy_engine_files()
-
-        print('\n[清理] 清理成品目录根下旧内容')
-        remove_old_root_after_migration()
-
-        # ROUND28 新增: 即使在自包含布局下, 也需同步 EDM-TAKENS 项目
-        # 因为 EDM-TAKENS 的源 (Skill/) 与目标 (便携目录) 不同, 不存在自我覆盖风险
-        sync_edm_takens_projects()
-
-        # R37-A 修复 (ROUND37 P0): 自包含布局下也需同步研究汇报.
-        # 病灶: 原版 main() 在自包含布局下 early return, 跳过 sync_research_reports()
-        # 调用 (line 794), 导致便携目录根级 研究汇报/ 文件夹永远为空.
-        # 修复: 在 early return 之前显式调用 sync_research_reports().
-        sync_research_reports()
-
-        print('\n[验证] 检查关键文件存在性')
-        _verify_self_contained_integrity()
-
-        print('\n=== 自包含布局清理完成 ===')
-        print(f'trace-engine  -> {dst_engine}')
-        print(f'trace-engine-web -> {dst_web}')
-        print(f'edm-takens    -> {dst_edm_takens}')
-        print(f'edm-takens-web -> {dst_edm_takens_web}')
-        print('提示: 若需从开发布局同步到独立便携目录，请设置 TRACE_PRODUCT_DIR 环境变量。')
+    if _is_self_contained_target():
+        print('\n[自包含源码树] 仅清理直接的临时测试文件并检查完整性。')
+        cleanup_self_contained_runtime()
+        if not _verify_self_contained_integrity():
+            raise SystemExit(1)
+        print('\n=== 自包含源码树检查完成 ===')
         return
 
-    # 1. 迁移现有成品根内容到 trace-engine/
+    cleanup_product_pollution()
+
+    # 1. 迁移已有目标目录的根内容到 trace-engine/
     print('\n[1/5] 迁移现有成品根内容到 trace-engine/')
     copy_existing_root_to_engine()
 
@@ -864,89 +801,42 @@ def main():
     print('\n[1.5/5] 复制审计脚本到成品根')
     copy_audit_scripts_to_root()
 
-    # 2. 用工作副本覆盖/更新 trace-engine/
+    # 2. 用源码覆盖/更新 trace-engine/
     print('\n[2/5] 同步 trace-engine 最新代码')
-    # 保留模型（较大），只覆盖代码和元数据
     for item in src_engine.iterdir():
         target = dst_engine / item.name
         if item.is_dir() and item.name in ('examples', 'references', 'tests'):
             safe_copytree(item, target, engine_ignore)
             print(f'  覆盖: {item.name}')
-        elif item.is_file():
-            # 不覆盖模型文件（大）
-            if item.suffix in ('.safetensors', '.bin', '.pt', '.ckpt'):
-                continue
+        elif item.is_file() and item.suffix not in ('.safetensors', '.bin', '.pt', '.ckpt'):
             if target.exists():
                 target.unlink()
             shutil.copy2(item, target)
             print(f'  覆盖: {item.name}')
 
-    # 3. 同步测试数据
     print('\n[3/5] 同步 TRACE/date 测试数据')
     copy_data_to_engine()
 
-    # 3.5 同步 LLaMA 训练模型
     print('\n[3.5/5] 同步 TRACE/models 训练模型')
     copy_models_to_engine()
 
-    # 3.6 清理历史遗留文件
     print('\n[3.6/5] 清理 trace-engine 遗留文件')
     remove_legacy_engine_files()
 
-    # 4. 同步 trace-engine-web（保留 node_modules 避免每次重新 npm install）
     print('\n[4/5] 同步 trace-engine-web')
     cleanup_web_runtime_artifacts(dst_web)
     safe_copytree(src_web, dst_web, web_ignore, preserve=['node_modules'])
     print(f'  已同步: {dst_web}')
 
-    # 5. 清理旧根内容
-    print('\n[5/5] 清理成品目录根下旧内容')
+    print('\n[5/5] 清理旧根内容')
     remove_old_root_after_migration()
 
-    # 6. 复制便携目录审计脚本到成品根
-    print('\n[6/5] 复制独立运行审计脚本')
-    verify_candidates = [
-        src_web / 'work' / 'verify_portable.py',
-        _SCRIPT_DIR / 'verify_portable.py',
-        _SCRIPT_DIR / 'trace-engine-web' / 'work' / 'verify_portable.py',
-    ]
-    verify_dst = product / 'verify_portable.py'
-    verify_copied = False
-    for cand in verify_candidates:
-        if cand.exists() and cand.resolve() != verify_dst.resolve():
-            shutil.copy2(cand, verify_dst)
-            print(f'  已复制: {verify_dst} (from {cand})')
-            verify_copied = True
-            break
-    if not verify_copied:
-        print(f'  未找到 verify_portable.py (候选: {[str(c) for c in verify_candidates]})')
-
-    # 6.5 复制成品根 README
-    print('\n[6.5/5] 复制成品根 README')
-    readme_candidates = [
-        src_web / 'work' / 'README_PRODUCT.md',
-        _SCRIPT_DIR / 'README_PRODUCT.md',
-        _SCRIPT_DIR / 'trace-engine-web' / 'work' / 'README_PRODUCT.md',
-    ]
-    readme_dst = product / 'README.md'
-    readme_copied = False
-    for cand in readme_candidates:
-        if cand.exists() and cand.resolve() != readme_dst.resolve():
-            shutil.copy2(cand, readme_dst)
-            print(f'  已复制: {readme_dst} (from {cand})')
-            readme_copied = True
-            break
-    if not readme_copied:
-        print(f'  未找到 README_PRODUCT.md (候选: {[str(c) for c in readme_candidates]})')
-
-    # 6.6 清理误放置的审计脚本副本
-    print('\n[6.6/5] 清理误放置的审计脚本副本')
+    print('\n[6/5] 复制独立运行审计脚本与产品 README')
+    copy_audit_scripts_to_root()
+    copy_product_readme_to_root()
     remove_misplaced_verify_script()
 
-    # ROUND28 新增: 同步 EDM-TAKENS 核心库和 Web 项目
     sync_edm_takens_projects()
-
-    # R36-B 修复 (ROUND36 P1): 同步研究汇报到便携目录
     sync_research_reports()
 
     print('\n=== 同步完成 ===')
@@ -954,8 +844,7 @@ def main():
     print(f'trace-engine-web -> {dst_web}')
     print(f'edm-takens    -> {dst_edm_takens}')
     print(f'edm-takens-web -> {dst_edm_takens_web}')
-    print(f'审计脚本 -> {verify_dst}')
-    print(f'成品 README -> {readme_dst}')
+    print(f'研究汇报 -> {product / "研究汇报"}')
 
 
 def stop_stale_servers():
@@ -982,7 +871,7 @@ if __name__ == '__main__':
                         help='成品目录路径（覆盖环境变量 TRACE_PRODUCT_DIR 与自动探测）')
     args = parser.parse_args()
     if args.product:
-        product = Path(args.product)
+        configure_product(args.product)
         print(f'[CLI] 使用命令行参数覆盖成品目录: {product}')
     if args.force_stop:
         stop_stale_servers()

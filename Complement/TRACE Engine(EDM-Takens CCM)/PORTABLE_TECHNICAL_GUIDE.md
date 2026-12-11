@@ -1,8 +1,10 @@
 # TRACE Engine (EDM-Takens CCM) — 便携目录技术指南
 
-> **版本**: 2026-08-03a (P1 修缮)
-> **适用**: 本便携目录（`TRACE Engine(EDM-Takens CCM)/`）作为生产级独立部署单元
+> **版本**: 2026-08-03a（历史维护记录；运行契约由 2026-12-11 审计增补校正）
+> **适用**: 本便携目录作为独立部署单元
 > **关联**: [README.md](README.md) · [verify_portable.py](verify_portable.py) · [sync_product.py](sync_product.py)
+>
+> 当前同步边界：本仓库是唯一源码树。自包含源码根运行 `sync_product.py` 只做有界临时清理与检查；外置目标目录才执行镜像同步。以下历史维护条目保留当时状态，不取代当前脚本行为。
 
 ---
 
@@ -14,7 +16,7 @@
 
 - **可移植**: 所有路径基于脚本自身位置推断，无硬编码绝对路径
 - **可独立运行**: 不依赖外部开发目录即可启动全部 5 个子项目
-- **可论证**: `verify_portable.py` 16 项契约 + `sync_check.py` 20 项一致性校验
+- **可论证**: `verify_portable.py` 16 项契约 + `sync_check.py` 单一源码布局检查（20 个必需模块、包元数据、`pipeline` 导入与副本缺失；不做哈希比较）
 - **可维修**: `sync_product.py` 支持自包含布局（脚本所在目录即成品根）
 
 ### 1.2 五大子项目
@@ -31,7 +33,7 @@
 
 > ⚠️ **生产级约束**: 模型文件是训练产物，**严禁** 在便携目录维护过程中改动、删除或覆盖。
 
-便携目录下存在 **两处** 模型目录，二者互为镜像（由 `sync_product.py:copy_models_to_engine()` 维护）：
+便携目录下存在 **两处** 模型目录，供不同组件使用；`sync_product.py:copy_models_to_engine()` 在缺失时复制，在源与目标文件总大小相同时跳过，大小不同时保留目标并告警：
 
 | 路径 | 用途 | 引用方 |
 |---|---|---|
@@ -45,7 +47,7 @@
 - `shenji-llama/` — 神学/史诗古文 SUPER 模式（469M / ~1.88GB / max_position=1024）
 - `shehui-llama-v4-archive/` — 旧版归档（470M / ~1.88GB / max_position=1024）
 
-**`sync_product.py` 行为**：仅当源与目标大小不一致时才覆盖，避免每次同步重写大文件（`sync_product.py:copy_models_to_engine`）。
+**模型数据边界**：仅当模型源存在且非空时才同步。目标模型目录大小一致时跳过；大小不一致时保留目标并告警，不删除或覆盖。不要把此同步逻辑当作模型完整性或校验和验证。
 
 ---
 
@@ -121,27 +123,31 @@
 
 ### 4.1 布局探测
 
-`sync_product.py` 通过 `_SELF_CONTAINED` 标志探测布局类型（line 28）：
+`sync_product.py` 分别判断源码树布局与当前 `product` 目标目录是否指向源码根：
 
 | 布局 | 触发条件 | 行为 |
 |---|---|---|
-| 自包含 | 脚本所在目录直接包含 `trace-engine/` 和 `trace-engine-web/` | 跳过这两项复制（避免 `src == dst`） |
-| 开发 | 脚本在 `trace-engine-web/work/sync_product.py` | 从 `_WEB_ROOT.parent` 同步到 `product` |
+| 自包含源码根 | `product.resolve() == _SCRIPT_DIR.resolve()` | 仅清理 `trace-engine-web/` 根下匹配的临时项并检查关键文件；缺失关键文件或算法副本复活会以非零码终止；不执行镜像同步、通用污染清理或根目录迁移删除 |
+| 外置镜像 | 目标由 `TRACE_PRODUCT_DIR`、`--product` 或自动探测指定，且不同于脚本根 | 将源码复制到目标目录；通用清理和旧根迁移只作用于目标目录内 |
+| 开发布局 | 脚本位于开发树的 `trace-engine-web/work/` | 需明确提供外置成品目标，脚本从开发源码树向目标同步 |
 
 ### 4.2 关键文件保护白名单
 
-`remove_old_root_after_migration()` 的 `keep_root` 白名单（line 216-222）：
+`remove_old_root_after_migration()` 在外置目标完成迁移后保留以下根目录项：
 
 ```python
 keep_root = {
     'verify_portable.py', 'sync_product.py', 'README.md',
-    'PORTABLE_TECHNICAL_GUIDE.md',           # P1 修缮新增
-    'test_mcp_protocol.py',                  # P1 修缮新增
-    'test_cross_project_http.py',            # P1 修缮新增
+    'PORTABLE_TECHNICAL_GUIDE.md', 'MODEL_LICENSE.md',
+    'test_mcp_protocol.py', 'test_cross_project_http.py',
+}
+keep_siblings = {
+    'trace-engine', 'trace-engine-web', 'trace-to-edm',
+    'edm-takens', 'edm-takens-web', 'shared', 'Models', '研究汇报',
 }
 ```
 
-**病灶历史**: 原版 `sync_product.py` 误删这三个文件，导致便携目录验证脚手架缺失。
+这是外置镜像根迁移规则，不会在自包含源码根调用。`研究汇报/` 是保留目录，`sync_research_reports()` 从仓库内论文源复制到外置镜像；同路径时跳过复制。
 
 ### 4.3 EDM-TAKENS Web 排除模式
 
@@ -186,15 +192,9 @@ edm_takens_web_ignore = shutil.ignore_patterns(
 
 ### 5.3 EDM-TAKENS 跨项目同步
 
-`edm-takens-web/backend/sync_check.py` 校验：
-- `edm-takens/src/` 与 `edm-takens-web/backend/edmtakens/` 的 SHA256 一致性
-- 4 个科研披露字段的存在性：
-  - `is_strict_confirmatory`
-  - `methodology_disclaimer`
-  - `effective_lib_sizes`
-  - `out_of_sample_used`
+`edm-takens-web/backend/sync_check.py` 检查单一源码布局：`edm-takens/src/` 与 `pyproject.toml` 存在、20 个必需模块齐全、`pipeline` 可导入，并确认 `backend/edmtakens/` 算法副本不存在。这里的“20”是必需模块数，不是哈希一致文件数；当前脚本不比较 SHA256。
 
-`edm-takens-web/backend/core/runtime.py:_auto_sync_check()` 在导入时自动执行（可用 `EDM_SKIP_SYNC_CHECK=1` 跳过）。
+`core/runtime.py:_auto_sync_check()` 在导入时执行该检查。检查失败会记录 CRITICAL 日志，但不会令 Web 服务退出；作为 CI 或便携审计子进程运行时，检查脚本的非零退出码才会阻断对应门禁。
 
 ---
 
@@ -206,8 +206,8 @@ edm_takens_web_ignore = shutil.ignore_patterns(
 |---|---|---|
 | `test_mcp_protocol.py` | MCP 端点协议一致性 | `python test_mcp_protocol.py` |
 | `test_cross_project_http.py` | 跨项目 HTTP 契约 | `python test_cross_project_http.py` |
-| `verify_portable.py` | 便携目录 14 项契约 | `python verify_portable.py` |
-| `edm-takens-web/backend/sync_check.py` | 副本一致性 | `python sync_check.py` |
+| `verify_portable.py` | 便携目录 16 项契约（`--no-e2e` 跳过真实 E2E） | `python verify_portable.py --no-e2e` |
+| `edm-takens-web/backend/sync_check.py` | 单一源码布局、必需模块与 `pipeline` 导入检查 | `python edm-takens-web/backend/sync_check.py` |
 
 ### 6.2 trace-engine 自检
 
@@ -288,10 +288,9 @@ python health_check.py --quick
 | 维度 | 开发布局 | 便携布局 |
 |---|---|---|
 | 脚本位置 | `.skills/trace-engine-web/work/sync_product.py` | 成品根 `sync_product.py` |
-| EDM 源码 | `.skills/edm-takens/` 与 `.skills/edm-takens-web/` | 便携目录内 `edm-takens/` 与 `edm-takens-web/` |
-| Qwen 模型 | `PROJECT_ROOT.parent.parent/Qwen2.5-X-Instruct/` | `Models/Qwen2.5-X-Instruct/` |
-| 同步行为 | 全量复制 5 个项目 | 仅 EDM-TAKENS（trace-engine/web 跳过避免自我覆盖） |
-| sync_check | 副本 vs 源 | 副本 vs 便携内副本（自洽） |
+| EDM 源码 | `edm-takens/src/` 唯一源码 | 便携目录内 `edm-takens/src/` 唯一源码，Web 后端直接导入 |
+| 同步行为 | 自包含源码根运行时只做有界临时清理与检查；显式指定外置目标时执行镜像同步 | 显式指定外置目标时由 `sync_product.py` 从源码树构建镜像 |
+| sync_check | 检查唯一源码、20 个必需模块、包元数据、`pipeline` 导入与副本缺失 | 同一单一源码布局检查，不做副本哈希比对 |
 
 便携式布局探测信号（`trace-to-edm/config.py:36-40`）：
 

@@ -1,5 +1,7 @@
 # 算法审计报告
 
+> 本报告主体及 §2.3 后的同步记录是 2026-07-15 至 2026-07-31 的历史快照。当前源码布局以 2026-12-11 的实现为准：`edm-takens/src/` 是唯一算法源码，Web 不保留算法副本；`sync_check.py` 检查源码目录、包元数据、20 个必需模块、`pipeline` 导入以及副本缺失，不比较文件哈希，也不校验 Markdown 语义。
+
 ## 审计概述
 
 **审计日期**：2026-07-15  
@@ -148,6 +150,6 @@
 
 核心库 `Skill/edm-takens/docs/ALGORITHM_AUDIT.md` §2.3 已记录 P0-1/P1-2/P1-4/S2-1/S2-2/S2-3/S1-1/S1-2/S1-3 共 9 项跨项目同步修复。本节补充 S1-4（科研披露字段端到端落地）作为 ROUND28 的最终闭环。
 
-### sync_check.py 扩展
+### sync_check.py 扩展记录（2026-07，历史）
 
-`sync_check.py` 现校验 22 个 `.py` 文件（含 `_numeric_constants.py`），但仍未覆盖 `docs/ALGORITHM_AUDIT.md` 和 `docs/TECHNICAL.md`。建议未来扩展 sync_check 到文档层（当前以人工同步为主，已在 §2.3 中记录）。
+当时的 `sync_check.py` 检查 22 个 `.py` 文件（含 `_numeric_constants.py`），未覆盖 `docs/ALGORITHM_AUDIT.md` 与 `docs/TECHNICAL.md`。当前检查范围已由文首的 2026-12-11 增补说明，不继承当时“未来扩展文档同步检查”的建议。

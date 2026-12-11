@@ -71,6 +71,10 @@ Get-Content "edm-takens-web\mvp_err.log" -Wait -Tail 20
 Get-Content "trace-engine-web\work\server_err.log" -Wait -Tail 20
 ```
 
+### 运行时日志与缓存
+
+`trace-engine-web` 的健康检查会把 `sync_check.py` 失败记为 CRITICAL 日志，但当前实现不会因此退出；便携审计和 CI 才会把非零退出码作为阻断。日志/缓存如需清理，先运行 `Complement/tools/clean_runtime.ps1` 默认 dry-run，再只用 `-Apply` 清理显示的安全运行态；不要使用 `-IncludeTaskHistory`，除非明确要删除任务输入、结果或数据库。
+
 ### 手动触发 EDM 任务
 
 ```python
@@ -93,21 +97,13 @@ result = json.loads(resp.read())
 print(result)
 ```
 
-### 副本同步检查
+### EDM 单一源码布局检查
 
 ```powershell
-cd edm-takens-web\backend
-python sync_check.py
+python "TRACE Engine(EDM-Takens CCM)\edm-takens-web\backend\sync_check.py"
 ```
 
-输出示例：
-```
-  [OK]   sovereign_havok.py
-  [SKIP] _paths.py  (预期差异：副本定制)
-  [DIFF] pipeline.py  核心库与副本不一致！
-
-汇总: 18 一致 / 3 预期差异 / 1 不一致 / 0 副本缺失
-```
+当前检查的是 `edm-takens/src/` 是否存在、`pyproject.toml` 与必需模块是否齐全、`pipeline` 是否可导入，以及已移除的 `backend/edmtakens/` 算法副本是否未复活。此检查不比较副本哈希，也不代表 Markdown 文档已与代码语义同步；相对链接检查请运行 `python Complement/tools/check_docs.py --root .`。
 
 ### 清理残留进程
 

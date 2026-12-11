@@ -67,7 +67,6 @@ edm-takens/src/          (核心算法库，21 个模块)
     └── ...
 
 edm-takens-web/backend/
-    ├── edmtakens/           (edm-takens/src/ 的副本)
     ├── routes/              (HTTP 路由)
     ├── services/            (文件管理、摘要构建)
     ├── workers/             (后台任务执行)

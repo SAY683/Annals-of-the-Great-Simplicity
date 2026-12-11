@@ -227,8 +227,9 @@ def validate_environment(skill_root: str = None) -> EnvReport:
         os.path.join(skill_root, "requirements-lock.txt"),
         required=False))
     report.file_checks.append(check_file(
-        "CHANGELOG (docs attachment)",
-        os.path.join(skill_root, "docs", "CHANGELOG.md")))
+        "CHANGELOG (optional docs attachment)",
+        os.path.join(skill_root, "docs", "CHANGELOG.md"),
+        required=False))
     report.file_checks.append(check_file(
         "Thresholds documentation (docs attachment)",
         os.path.join(skill_root, "docs", "thresholds_and_heuristics.md")))

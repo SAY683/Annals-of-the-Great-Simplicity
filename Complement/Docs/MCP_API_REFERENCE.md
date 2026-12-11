@@ -528,7 +528,7 @@ python "Complement\TRACE Engine(EDM-Takens CCM)\test_mcp_protocol.py"
 | MCP 协议 | initialize、tools/list、health tool 正常 |
 | 算法副本 | `backend/edmtakens/` 不存在 |
 | 算法导入 | Web 后端从 `edm-takens/src` 导入 |
-| 文档同步 | 工具表、路由与测试用例一致 |
+| 文档与 API 对照 | `check_docs.py` 只检查相对链接；工具表/路由/测试的语义一致性需由对应契约测试覆盖，并在变更时审阅 |
 
 ### 9.2 sync_check.py 验证
 
@@ -536,7 +536,7 @@ python "Complement\TRACE Engine(EDM-Takens CCM)\test_mcp_protocol.py"
 python "Complement\TRACE Engine(EDM-Takens CCM)\edm-takens-web\backend\sync_check.py"
 ```
 
-预期输出：确认 0 个算法副本、披露字段完整、文档同步检查通过。
+预期输出：确认单一源码目录、包元数据、必需模块和 `pipeline` 导入通过，且 Web 算法副本目录不存在。该脚本不检查 MCP 工具表、披露字段或 Markdown 文档；这些契约由对应测试和 `check_docs.py` 分别验证。
 
 ### 9.3 新增工具流程
 
@@ -590,9 +590,9 @@ python "Complement\TRACE Engine(EDM-Takens CCM)\edm-takens-web\backend\sync_chec
 ### 10.3 清理验证
 
 清理后应通过：
-- `verify_portable.py` (14项)
+- `verify_portable.py` (16项；发布/CI 使用 `--no-e2e` 时跳过真实 E2E)
 - `portable_verify.py` (61项)
-- `sync_check.py`（源码一致性）
+- `sync_check.py`（单一源码布局：必需模块、包元数据、导入与副本缺失）
 - 三大WEB健康检查（`/api/health` 或 `/api/version`）
 
 ---

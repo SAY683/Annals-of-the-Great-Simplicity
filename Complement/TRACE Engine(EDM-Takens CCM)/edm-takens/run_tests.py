@@ -85,7 +85,7 @@ def test_environment():
         env = validate_environment(_SKILL_ROOT)
         check(env.ready, f"Environment ready ({len(env.file_checks)} files verified)")
         for fc in env.file_checks:
-            check(fc['exists'], f"File: {fc['label']}")
+            check(fc['exists'] or not fc.get('required', True), f"File: {fc['label']}")
         check(env.checks[0].installed, f"Python {env.python_version}")
 
         import numpy;  check(_version_tuple(numpy.__version__) >= (1,22), f"numpy {numpy.__version__}")

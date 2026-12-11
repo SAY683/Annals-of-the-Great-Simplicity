@@ -79,7 +79,8 @@ DISCLOSURE_FIELDS = [
     "out_of_sample_used",
 ]
 
-# 15 条示例文本: 信息茧房 / 算法推荐 / 舆论极化 主题, 短句保证 LIGHT 模式快速
+# 15 条示例文本: 信息茧房 / 算法推荐 / 舆论极化主题；末尾共用分析语境确保超过 min_valid_tokens。
+SAMPLE_CONTEXT = "研究人员持续记录受众选择、平台机制、传播路径、群体互动、内容结构、行为结果与社会环境之间的动态联系。"
 SAMPLE_TEXTS = [
     "算法推荐系统通过持续分析用户行为强化了信息茧房效应",
     "社交媒体平台的反馈机制加剧了群体极化的现象",
@@ -545,7 +546,7 @@ def main():
                 for i, (p, t) in enumerate(zip(corpus_files, texts))
             ]
         else:
-            texts = SAMPLE_TEXTS[:n_texts]
+            texts = [f"{text}{SAMPLE_CONTEXT}" for text in SAMPLE_TEXTS[:n_texts]]
             while len(texts) < n_texts:
                 texts.append(texts[len(texts) % len(SAMPLE_TEXTS)])
             rows = [

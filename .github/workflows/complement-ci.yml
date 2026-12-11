@@ -49,6 +49,9 @@ jobs:
       - name: Python doctor
         shell: pwsh
         run: python Complement/tools/check_env.py
+      - name: Portable sync regressions
+        shell: pwsh
+        run: python -B Complement/tools/test_sync_product.py
       - name: Trace-engine tests
         shell: pwsh
         working-directory: "Complement/TRACE Engine(EDM-Takens CCM)/trace-engine"

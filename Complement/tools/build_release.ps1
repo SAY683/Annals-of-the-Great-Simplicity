@@ -82,6 +82,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'README inventory audit failed; release was not built.' }
         & $python 'Complement\tools\check_docs.py' --root .
         if ($LASTEXITCODE -ne 0) { throw 'Documentation link audit failed; release was not built.' }
+        & $python '-B' 'Complement\tools\test_sync_product.py'
+        if ($LASTEXITCODE -ne 0) { throw 'Portable sync regression tests failed; release was not built.' }
         & $python 'Complement\TRACE Engine(EDM-Takens CCM)\verify_portable.py' --no-e2e
         if ($LASTEXITCODE -ne 0) { throw 'Portable audit failed; release was not built.' }
     }
@@ -114,6 +116,7 @@ try {
         'Complement/tools/check_env.py',
         'Complement/tools/check_docs.py',
         'Complement/tools/check_readme_inventory.py',
+        'Complement/tools/test_sync_product.py',
         'Complement/tools/prepare_news_corpus.py',
         'Complement/tools/requirements-news.txt',
         'Complement/tools/warm_semantic_cache.py',

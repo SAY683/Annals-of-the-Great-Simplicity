@@ -2,11 +2,9 @@
 
 > 本页区分“已修复”“仍可改进”“必须由作者决策”的事项，避免把长期工程债务伪装成已完成。
 
-## 1. 当前阻塞状态
+## 1. 历史验收快照
 
-截至 2026-10-18，本项目**没有已知的 P0 / P1 功能阻塞**。
-
-本轮最终验收：
+以下记录截至 **2026-10-18**，仅描述当时的工作树与测试结果；不表示 2026-12-11 的当前审计状态，也不构成“无已知 P0/P1”的实时断言。当前状态以 CI、单项测试和本页的本轮审计增补为准。
 
 - `trace-engine`：22 passed
 - `edm-takens`：96 passed
@@ -17,7 +15,7 @@
 - 浏览器实测：三页面无 console error / warning；EDM 真实分析完成后 `column_mapping = null`；TRACE LIGHT 得到 12 概念 / 8 显著边 / ATE -0.2200，并显示合成 SEM 警告
 - 三个 Node 项目 `npm ci` 均通过；`npm audit --omit=dev` 为 0 vulnerabilities
 
-## 2. 本轮已完成的 P2
+## 2. 历史 P2 修缮快照（截至 2026-10-18）
 
 | 项目 | 结果 |
 |---|---|
@@ -43,7 +41,7 @@
 | `edm-takens-web` 历史路由 | `history.py` 从 1464 行降到 108 行；拆出 archives/exports 路由、schemas、history/archive/export 服务与 task repository，并补 5 个路由测试 |
 | `render.js` | 从 1641 行降到 556 行；拓扑、矩阵、3D/2D、切换器拆为独立浏览器脚本，版本号更新防止旧缓存 |
 | 算法副本 | 删除 `edm-takens-web/backend/edmtakens/` 副本；Web 直接导入 `edm-takens/src` 唯一真源，`sync_check.py` 改为拒绝副本复活 |
-| 发布卫生 | `check_docs.py` 校验 85 条相对链接；`build_release.ps1` fail-closed 检查 718 个 ZIP 条目，拒绝运行状态、密钥与本地模型；源码包 115.53 MB，SHA256 manifest 一致 |
+| 发布卫生 | 当时 `check_docs.py` 记录 85 条相对链接；发布 ZIP 718 项、115.53 MB。仅为 2026-10-18 历史值，检查不代表当前结果 |
 | 真实新闻试点 | 新增 `smoke_e2e.py --corpus-dir`；15 篇微信公众号公开文章完成 LIGHT→89 列轨迹→EDM，15/15 TRACE 成功；N=15 时 CCM 0/6 显著、HAVOK 退化，作为“可运行但不可过度解释”的实证边界 |
 | TRACE 失败显式化 | `result.success=false` 不再被当作成功；E2E 要求全部轨迹行 `trace_status=OK/PARTIAL`，并用当前 Python 解释器注入 `TRACE_PYTHON_CMD`，避免误用缺依赖的 PATH Python |
 | 运行速度观测 | 优化前 15 篇长文 LIGHT 文本阶段约 2.6 分钟；加入常驻 worker、内容缓存与 L1 预取后，warm run 约 30–45 秒，首篇 L2/L3 模型加载仍约 23–30 秒，EDM 约 50–70 秒 |
