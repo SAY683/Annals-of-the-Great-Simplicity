@@ -294,9 +294,9 @@ function renderTopology3D(r, wrap, canvas, pauseBtn, resetBtn) {
     ctx.fillRect(0, h - hudH, w, hudH);
     ctx.font = '10px monospace';
     ctx.fillStyle = 'rgba(148,163,184,0.85)';
-    ctx.fillText(`◈ 3D CAUSAL TOPOLOGY  n=${s.nodes.length} e=${s.edges.length}${s.truncated ? ' (前32)' : ''}  ·  拖拽旋转 · 滚轮缩放 · 点击节点坍缩为 2D`, 8, h - 26);
+    ctx.fillText(`◈ 3D CANDIDATE STRUCTURE SIGNALS  n=${s.nodes.length} e=${s.edges.length}${s.truncated ? ' (前32)' : ''}  ·  拖拽旋转 · 滚轮缩放 · 点击节点坍缩为 2D`, 8, h - 26);
     ctx.fillStyle = 'rgba(148,163,184,0.7)';
-    ctx.fillText('─强边  - -弱边  →方向  色温=强度  ▲正因果  ▼负因果', 8, h - 10);
+    ctx.fillText('─强信号  - -弱信号  →候选方向  色温=强度  正/负值为信号方向', 8, h - 10);
     // 节点截断提示
     if (s.truncated) {
       ctx.fillStyle = 'rgba(251,191,36,0.9)';

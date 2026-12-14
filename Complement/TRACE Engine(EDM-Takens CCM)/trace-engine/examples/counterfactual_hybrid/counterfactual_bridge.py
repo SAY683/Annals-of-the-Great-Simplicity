@@ -1149,20 +1149,31 @@ class TRACE2DoWhy:
             if refuted:
                 n_refuted += 1
 
+        source_labels = {
+            'synthetic_sem': 'synthetic_sem（合成 SEM）',
+            'observed': 'observed（调用方提供的输入标签，未独立核验）',
+        }
+        source_label = source_labels.get(self.data_source, f'{self.data_source}（未独立核验）')
+        source_detail = self.data_source_detail or '未提供'
         lines = [
             "# TRACE + DoWhy + Counterfactual 综合诊断报告",
             "",
+            "## 数据与解释范围",
+            f"- 数据来源标签: {source_label}",
+            f"- 来源详情: {source_detail}",
+            f"- 计算后端: {'SimulationModel（模拟回退）' if self.simulation else 'DoWhy'}",
+            "- 来源标签不代表来源真实性核验；结构边与估计值仅是给定输入、图、模型和识别假设下的结果，不能单独证明现实因果关系。",
+            "",
         ]
-        # 降级透明化: 模拟模式下 ATE/CI 是合成值，需显著警告避免误读
         if self.simulation:
             lines.extend([
-                "> ⚠ 模拟模式 — ATE/CI 是合成值（SimulationModel），不代表真实 do-calculus 结论",
+                "> 模拟后端输出的 ATE/CI 是模型条件下的模拟量，不代表真实 do-calculus 结论。",
                 "",
             ])
         lines.extend([
-            "## 1. 因果图摘要",
+            "## 1. TRACE 图结构摘要",
             f"- 概念节点: {n_concepts}",
-            f"- 显著边 (ΔNLL > {self.threshold}): {n_edges}",
+            f"- 阈值筛选的候选结构信号 (ΔNLL > {self.threshold}): {n_edges}",
             f"- 运行模式: {self.mode_name}",
             f"- causallearn: {'可用' if _CAUSALLEARN_AVAILABLE else '未安装'}",
             f"- Graphviz: {'可用' if _GRAPHVIZ_AVAILABLE else '未安装'}",
@@ -1170,7 +1181,7 @@ class TRACE2DoWhy:
         ])
 
         if self.significant_edges:
-            lines.append("### Top-5 因果边 (TRACE ΔNLL)")
+            lines.append("### Top-5 候选结构信号 (TRACE ΔNLL)")
             lines.append("| 原因 | 结果 | ΔNLL |")
             lines.append("|------|------|------|")
             for src, dst, strength in self.significant_edges[:5]:
@@ -1182,7 +1193,8 @@ class TRACE2DoWhy:
             lines.append("## 2. 因果效应识别")
             lines.append(f"- 处理变量: {self.treatment}")
             lines.append(f"- 结果变量: {self.outcome}")
-            lines.append(f"- 可识别: {identifiable}")
+            lines.append(f"- 给定图下可识别: {'是' if identifiable else '否'}")
+            lines.append("该判定仅针对提供的图与识别假设；不验证图结构、测量、数据来源或现实因果关系。")
             if hasattr(self.identified_estimand, 'identifier'):
                 ident_str = str(self.identified_estimand.identifier)
                 lines.append(f"- 识别方法: {ident_str}")
@@ -1202,11 +1214,10 @@ class TRACE2DoWhy:
             # P1 修复 (2026-07-30 审计): 阈值硬编码 2 在 n_total_refuters<2 时误导。
             # 改为与总数成比例: 至少 2 票或半数以上才判定不稳定。
             n_unstable_threshold = max(2, n_total_refuters // 2)
-            lines.append(f"- 结论: {n_refuted}/{n_total_refuters} 被反驳 "
-                         f"({'⚠️ 效应不稳定' if n_refuted >= n_unstable_threshold else '✓ 效应稳健'})")
+            lines.append(f"- 本次指定反驳规则触发: {n_refuted}/{n_total_refuters}；未触发不证明估计稳健或因果假设成立")
             lines.append("")
-            lines.append("| 反驳方法 | 原始效应 | 新效应 | 指标 | 判定 |")
-            lines.append("|---------|---------|--------|------|------|")
+            lines.append("| 反驳方法 | 原始估计 | 新估计 | 本次指标 | 规则状态 |")
+            lines.append("|---------|---------|--------|----------|----------|")
             orig = self.estimate_result.value if self.estimate_result else 0
             for name, result in self.refutation_results.items():
                 new_eff = result.new_effect
@@ -1216,14 +1227,10 @@ class TRACE2DoWhy:
                 display_metric = check['display_metric'] if check else deviation
                 display_label = check['display_label'] if check else "偏差"
 
-                # 安慰剂反驳: 新效应接近 0 是支持因果性的证据
                 if name == "安慰剂处理":
-                    if refuted:
-                        verdict = "⚠️ 安慰剂仍有效应"
-                    else:
-                        verdict = "✓ 安慰剂效应消失（支持因果性）"
+                    verdict = "触发反驳规则" if refuted else "未触发反驳规则"
                 else:
-                    verdict = "⚠️ 反驳" if refuted else "✓ 稳健"
+                    verdict = "触发反驳规则" if refuted else "未触发反驳规则"
 
                 lines.append(f"| {name} | {orig:.4f} | {new_eff:.4f} "
                              f"| {display_label}={display_metric:.1%} | {verdict} |")
@@ -1234,33 +1241,33 @@ class TRACE2DoWhy:
             lines.append("## 5. 反事实查询")
             lines.append(f"- 观测结果: {cf.get('observed_outcome', 'N/A')}")
             lines.append(f"- 反事实结果: {cf.get('counterfactual_outcome', 'N/A')}")
-            lines.append(f"- 个体因果效应 (ITE): {cf.get('causal_effect', 'N/A')}")
+            lines.append(f"- 模型条件下的个体结果差值 (ITE): {cf.get('causal_effect', 'N/A')}")
+            lines.append("- 该数值依赖当前结构模型，不是已观测到的现实个体因果效应")
             lines.append("")
 
         if self.scan_results:
-            lines.append("## 6. 反事实扫描（Top 边）")
+            lines.append("## 6. 模型反事实扫描（候选边）")
+            lines.append("反事实扫描值来自当前结构模型；不直接代表现实个体因果效应。")
             lines.append("| 原因 → 结果 | TRACE ΔNLL | ITE | 观测 | 反事实 |")
             lines.append("|------------|-----------|-----|------|--------|")
             for r in self.scan_results:
-                # P1 修复 (ROUND31 阶段C): 反事实扫描异常分支会写入 None,
-                # 直接用 :+.4f 格式化 None 会触发 TypeError 中断整个 report()。
-                # 改为辅助函数, None 时显示 "N/A" 保持表格完整。
                 _dnl = r.get('trace_dnl')
                 _ite = r.get('ite')
                 _obs = r.get('observed')
-                _cf  = r.get('counterfactual')
+                _cf = r.get('counterfactual')
                 _s_dnl = f"{_dnl:.2f}" if _dnl is not None else "N/A"
                 _s_ite = f"{_ite:+.4f}" if _ite is not None else "N/A"
                 _s_obs = f"{_obs:.4f}" if _obs is not None else "N/A"
-                _s_cf  = f"{_cf:.4f}"  if _cf  is not None else "N/A"
+                _s_cf = f"{_cf:.4f}" if _cf is not None else "N/A"
                 lines.append(
                     f"| {r['source']} → {r['target']} "
                     f"| {_s_dnl} | {_s_ite} | {_s_obs} | {_s_cf} |"
                 )
-            lines.append("")
 
         if self.cl_comparison:
-            lines.append("## 7. causallearn 独立验证")
+            lines.append("")
+            lines.append("## 7. 因果发现方法间的边集合比较")
+            lines.append("该比较仅报告方法输出的一致程度，不构成现实因果结构的独立验证。")
             lines.append("| 算法 | TRACE 边 | CL 边 | 一致 | 一致率 |")
             lines.append("|------|---------|-------|------|--------|")
             for algo_key, comp in self.cl_comparison.items():
@@ -1304,6 +1311,7 @@ class TRACE2DoWhy:
             except Exception as e:
                 lines.append(f"\n(复合诊断引擎不可用: {e})")
 
+        lines.append("本报告记录给定输入、图、模型和设定下的估计与运行诊断，不提供经过校准的因果置信等级或现实因果效应证明。")
         return "\n".join(lines)
 
 

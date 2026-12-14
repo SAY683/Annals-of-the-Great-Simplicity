@@ -43,6 +43,9 @@ jobs:
           npm ci --prefix "Complement/TRACE Engine(EDM-Takens CCM)/trace-engine-web"
           npm ci --prefix "Complement/TRACE Engine(EDM-Takens CCM)/trace-to-edm"
           npm ci --prefix "Complement/TRACE Engine(EDM-Takens CCM)/edm-takens-web/frontend"
+      - name: TRACE report regressions
+        shell: pwsh
+        run: node --test "Complement/TRACE Engine(EDM-Takens CCM)/trace-engine-web/tests/jobs-report.test.js"
       - name: Tunnel gate helper tests
         shell: pwsh
         run: node --test Complement/shared/gate_helpers.test.js

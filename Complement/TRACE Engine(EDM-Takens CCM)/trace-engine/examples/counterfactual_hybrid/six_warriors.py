@@ -268,6 +268,8 @@ def _deploy_ccm(adj_matrix, token_list, concept_names=None) -> WarriorCard:
         "CCM_coverage": f"{ccm_ratio:.1%}",
         "filtered_tokens": len(valid_tokens),
     }
+    card.metrics["ccm_algorithm_run"] = False
+    card.metrics["ccm_run_status"] = "not_run"
 
     if ccm_eligible < 3:
         card.status = "unavailable"
@@ -284,13 +286,12 @@ def _deploy_ccm(adj_matrix, token_list, concept_names=None) -> WarriorCard:
         ]
         card.verdict = "LOW_TRUST"
     else:
-        # 元审计 P1 修缮: verdict 必须反映"是否真正运行了 ccm_with_convergence"
-        # 原实现仅依据 _CCM_AVAILABLE 就标 VERIFIABLE，但本函数始终未调用真算法
-        # ——仅做覆盖率统计。这会误导用户认为已执行交叉映射验证。
-        # 修复: 区分三层语义
-        #   ELIGIBLE_BUT_NOT_RUN  — 满足 CCM 数据条件，但真算法调用失败或数据不足
-        #   HEURISTIC_FALLBACK    — 真算法不可用，仅启发式统计
-        #   VERIFIABLE            — 本函数实际调用 ccm_with_convergence 成功且收敛
+        # 区分真实算法的调用状态与收敛结论；未收敛不等于未运行。
+        #   VERIFIABLE              — 已调用并至少一个方向收敛
+        #   CCM_RUN_NOT_CONVERGED   — 已调用但两个方向均未收敛
+        #   CCM_RUN_ERROR           — 调用阶段异常
+        #   ELIGIBLE_BUT_NOT_RUN    — 数据不足或未到真实调用点
+        #   HEURISTIC_FALLBACK      — 真算法不可用，仅统计启发式覆盖率
         card.status = "deployed" if _CCM_AVAILABLE else "fallback"
         card.findings = [
             f"CCM 覆盖 {ccm_ratio:.1%} — 满足交叉映射数据条件",
@@ -313,10 +314,14 @@ def _deploy_ccm(adj_matrix, token_list, concept_names=None) -> WarriorCard:
                     _target_points = 12  # 目标点数，平衡显著性与性能
                     _step = max(2, (_max_lib - _min_lib) // _target_points)
                     _coarse_lib_sizes = f'{_min_lib} {_max_lib} {_step}'
+                    # 标记只在跨过真实算法调用边界时置位；前置准备失败不算运行。
+                    card.metrics["ccm_algorithm_run"] = True
+                    card.metrics["ccm_run_status"] = "running"
                     ccm_result = ccm_with_convergence(
                         df_ccm, cause_name, effect_name, E,
                         lib_sizes=_coarse_lib_sizes,
                     )
+                    card.metrics["ccm_run_status"] = "completed"
                     # ALG-02 修复 (审视报告修正): 返回 dict 顶层无 'converging',
                     # 收敛判定在 forward/reverse 子字典的 'is_converging' 字段
                     fwd_conv = (isinstance(ccm_result, dict)
@@ -327,6 +332,7 @@ def _deploy_ccm(adj_matrix, token_list, concept_names=None) -> WarriorCard:
                                 and ccm_result['reverse'].get('is_converging', False))
                     if fwd_conv or rev_conv:
                         card.verdict = "VERIFIABLE"
+                        card.metrics["ccm_run_status"] = "converged"
                         # 优先取收敛方向的 rho
                         if fwd_conv:
                             rho_val = ccm_result['forward'].get('final_rho', 'N/A')
@@ -344,7 +350,7 @@ def _deploy_ccm(adj_matrix, token_list, concept_names=None) -> WarriorCard:
                         card.metrics["ccm_E"] = E
                         card.metrics["ccm_direction"] = _dir
                     else:
-                        card.verdict = "ELIGIBLE_BUT_NOT_RUN"
+                        card.verdict = "CCM_RUN_NOT_CONVERGED"
                         card.status = "fallback"
                         # P0 fix: 不再将完整 ccm_result dict 倾倒到 findings 中，
                         # 仅提取关键指标（final_rho / spearman_rho / verdict）。
@@ -380,10 +386,13 @@ def _deploy_ccm(adj_matrix, token_list, concept_names=None) -> WarriorCard:
                             "ℹ 未找到有效因果边, 未运行 ccm_with_convergence"
                         )
             except Exception as ccm_err:
-                card.verdict = "ELIGIBLE_BUT_NOT_RUN"
+                algorithm_was_called = card.metrics["ccm_algorithm_run"] is True
+                card.verdict = "CCM_RUN_ERROR" if algorithm_was_called else "CCM_PREPARATION_ERROR"
                 card.status = "fallback"
+                card.metrics["ccm_run_status"] = "error" if algorithm_was_called else "preparation_error"
+                error_stage = "CCM 调用或结果处理异常" if algorithm_was_called else "CCM 准备阶段异常，算法未调用"
                 card.findings.append(
-                    f"ℹ ccm_with_convergence 调用异常: {str(ccm_err)[:120]}"
+                    f"ℹ {error_stage}: {str(ccm_err)[:120]}"
                 )
         else:
             card.verdict = "HEURISTIC_FALLBACK"
@@ -846,12 +855,12 @@ def _deploy_causallearn(bridge) -> WarriorCard:
         ratio = len(trace_sub_edges) / max(len(cl_all), 1)
         card.findings.append(f'→ TRACE / causallearn 边数比: {ratio:.1f}x')
         if len(trace_sub_edges) > 5 and len(cl_all) < 3:
-            card.findings.append('→ 小样本(N<200): PC/GES统计功效不足，TRACE不可替代')
+            card.findings.append('→ causallearn 当前输出边较少；可能受样本、变量、噪声与算法假设影响')
         card.status = "deployed"
         if agree:
-            card.verdict = f'CONSENSUS — {len(agree)} edges multi-method confirmed'
+            card.verdict = f'CONSENSUS — {len(agree)} edges matched under current comparison'
         elif len(cl_all) == 0:
-            card.verdict = f'TRACE_ONLY — CL powerless at N={N} (proves TRACE value)'
+            card.verdict = f'TRACE_ONLY — no matching causallearn edges under current comparison (N={N})'
         else:
             card.verdict = f'DIVERGENT — {len(trace_sub_edges)} TRACE vs {len(cl_all)} CL edges'
     except Exception as e:

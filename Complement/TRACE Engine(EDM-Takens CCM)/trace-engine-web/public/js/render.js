@@ -168,17 +168,18 @@ function renderResult(data) {
   const ciVal = r.confidence_interval
     ? `[${safeFmt(r.confidence_interval[0], 2)}, ${safeFmt(r.confidence_interval[1], 2)}]`
     : '-';
-  const identifiableVal = r.identifiable ? 'YES' : 'NO';
+  const identifiableVal = r.identifiable === true ? 'YES (given graph)' : r.identifiable === false ? 'NO (given graph)' : 'UNKNOWN';
   const refutedVal = r.refutations
     ? `${r.refutations.filter(x => x.refuted).length}/${r.refutations.length}`
     : '-';
-  // P1 修缮 (Round 23 §审计前端消费): 区分 LIGHT(0/0 未测试) 与 DEEP/SUPER(0/3 全通过)
-  const refutationsAttempted = r.refutations ? r.refutations.length : 0;
-  const refutedSemantic = refutationsAttempted === 0
-    ? '<span class="badge warn" title="LIGHT模式跳过反驳测试">未测试</span>'
-    : (r.refutations.filter(x => x.refuted).length === 0
-        ? '<span class="badge pass" title="3次反驳测试全部通过">3/3 通过</span>'
-        : `<span class="badge fail">${r.refutations.filter(x => x.refuted).length}/3 被反驳</span>`);
+  // 已触发/未触发当前实现的反驳规则，不作为因果有效性或普遍稳健性的结论。
+  const refutations = Array.isArray(r.refutations) ? r.refutations : [];
+  const nRefuted = refutations.filter(ref => ref.refuted).length;
+  const refutedSemantic = refutations.length === 0
+    ? '<span class="badge warn" title="本次未执行反驳检查">未测试</span>'
+    : nRefuted === 0
+      ? '<span class="badge warn" title="当前指定扰动未触发反驳规则；不是因果有效性证明">指定扰动下未触发反驳</span>'
+      : `<span class="badge fail">${nRefuted}/${refutations.length} 触发反驳</span>`;
   const modeVal = (r.analysis_mode || 'light').toUpperCase();
   const durationVal = r.execution_profile && r.execution_profile.total_ms != null
     ? `${safeFmt(r.execution_profile.total_ms / 1000, 2)}s`
@@ -191,8 +192,8 @@ function renderResult(data) {
   setMetric('mATE', ateVal);
   setMetric('rATE', ateVal);
   setMetric('rCI', ciVal);
-  setMetric('mIdentifiable', identifiableVal, el => { el.style.color = r.identifiable ? 'var(--success)' : 'var(--fail)'; });
-  setMetric('rIdentifiable', identifiableVal, el => { el.style.color = r.identifiable ? 'var(--success)' : 'var(--fail)'; });
+  setMetric('mIdentifiable', identifiableVal, el => { el.style.color = r.identifiable === true ? 'var(--success)' : r.identifiable === false ? 'var(--fail)' : 'var(--muted)'; });
+  setMetric('rIdentifiable', identifiableVal, el => { el.style.color = r.identifiable === true ? 'var(--success)' : r.identifiable === false ? 'var(--fail)' : 'var(--muted)'; });
   setMetric('mRefuted', refutedVal);
   setMetric('rRefuted', refutedVal);
   setMetric('mMode', modeVal);
@@ -203,13 +204,21 @@ function renderResult(data) {
   const paramGrid = document.getElementById('paramGrid');
   const priorWarning = document.getElementById('dataSourceWarning');
   if (priorWarning) priorWarning.remove();
-  if ((r.data_source || 'synthetic_sem') === 'synthetic_sem') {
-    const warning = document.createElement('div');
-    warning.id = 'dataSourceWarning';
-    warning.className = 'data-source-warning';
-    warning.textContent = '数据来源：合成 SEM。ATE / CI 为模型隐含效应，不是观测数据估计。';
-    paramGrid.parentElement.insertBefore(warning, paramGrid);
-  }
+  const dataSource = ['observed', 'synthetic_sem'].includes(r.data_source) ? r.data_source : 'unknown';
+  const dataSourceLabel = dataSource === 'observed' ? 'observed' : dataSource === 'synthetic_sem' ? 'synthetic SEM' : 'unknown';
+  const simulationBackend = r.simulation === true || /simulationmodel/i.test(String(r.backend || ''));
+  const sourceNotice = document.createElement('div');
+  sourceNotice.id = 'dataSourceWarning';
+  sourceNotice.className = 'data-source-warning';
+  const backendLabel = simulationBackend ? 'SimulationModel' : r.backend || '未记录';
+  sourceNotice.textContent = simulationBackend
+    ? `计算后端：${backendLabel}。结果为模型条件输出，不是现实观测因果效应。`
+    : dataSource === 'synthetic_sem'
+      ? '数据来源：合成 SEM。ATE / CI 为模型条件输出，不是现实观测因果效应。'
+      : dataSource === 'observed'
+        ? '数据来源：输入管线标记为观测数据，未独立核验；解释仍依赖图、测量与识别假设。'
+        : '数据来源未知或未记录；不得将 ATE / CI 解释为现实世界因果效应。';
+  paramGrid.parentElement.insertBefore(sourceNotice, paramGrid);
   paramGrid.innerHTML = '';
   const params = [
     { k: 'Treatment', v: r.treatment },
@@ -220,12 +229,12 @@ function renderResult(data) {
     { k: 'Max Concepts', v: r.max_concepts ?? 12 },
     { k: 'Analysis Mode', v: (r.analysis_mode || 'light').toUpperCase() },
     { k: 'LLaMA Model', v: r.model ? r.model : 'N/A' },
-    { k: 'Backend', v: r.backend ?? 'DoWhy' },
-    { k: 'Backend Fallback', v: r.simulation ? 'YES' : 'NO' },
-    { k: 'Data Source', v: r.data_source === 'observed' ? 'observed' : 'synthetic SEM' },
+    { k: 'Backend', v: backendLabel },
+    { k: 'Backend Fallback', v: r.simulation === true ? 'YES' : r.simulation === false ? 'NO' : 'UNKNOWN' },
+    { k: 'Data Source', v: dataSourceLabel },
     { k: 'Estimand Type', v: r.estimand_type ?? 'N/A' },
     { k: 'N Samples', v: r.n_samples ?? '-' },
-    { k: 'Confidence Method', v: r.confidence_method ?? 'bootstrap' },
+    { k: 'Confidence Method', v: r.confidence_method ?? '未记录' },
   ];
   params.forEach(p => {
     const div = document.createElement('div');
@@ -321,12 +330,14 @@ function renderResult(data) {
   const identPanel = document.getElementById('identifiabilityPanel');
   identPanel.innerHTML = '';
   const ident = r.identifiability || {};
+  const identifiableValue = ident.identifiable ?? r.identifiable;
+  const identifiableLabel = typeof identifiableValue === 'boolean' ? (identifiableValue ? 'YES (given graph)' : 'NO (given graph)') : 'UNKNOWN';
   const identParams = [
-    { k: 'Identifiable', v: ident.identifiable ?? r.identifiable },
+    { k: 'Identifiable', v: identifiableLabel },
     { k: 'Estimand Type', v: ident.estimand_type ?? r.estimand_type ?? 'N/A' },
     { k: 'Backdoor Paths', v: ident.backdoor_paths ?? 'N/A' },
     { k: 'Adjustment Set', v: ident.adjustment_set ? ident.adjustment_set.join(', ') : 'N/A' },
-    { k: 'Backend Engine', v: r.backend ?? 'DoWhy' },
+    { k: 'Backend Engine', v: backendLabel },
     { k: 'DoWhy Available', v: r.dowhy_available ? 'YES' : 'NO' },
     { k: 'CausalLearn Available', v: r.causallearn_available ? 'YES' : 'NO' },
   ];
@@ -392,7 +403,7 @@ function renderResult(data) {
   if (Object.keys(stability).length === 0) {
     const mode = r.analysis_mode || r.mode || 'light';
     const stabilityEmptyMsg = mode === 'light'
-      ? 'LIGHT 模式未执行稳定性/排列检验。切换 DEEP 或 SUPER 模式可获得 bootstrap 边稳定性、置换 p-value 等质谱级指标。'
+      ? 'LIGHT 模式未执行稳定性/排列检验。'
       : `${mode.toUpperCase()} 模式稳定性分析未返回数据（可能因数据量不足或分析失败）。请检查日志或增大文本长度。`;
     stabilityPanel.innerHTML = `<div class="empty-state">${stabilityEmptyMsg}</div>`;
   } else {
@@ -438,8 +449,8 @@ function renderResult(data) {
   if (edgeList.length === 0) {
     const mode = r.analysis_mode || r.mode || 'light';
     const emptyMsg = mode === 'light'
-      ? 'LIGHT 模式仅输出粗粒度共现边。切换 DEEP / SUPER 模式可获得显著因果边排序。'
-      : `${mode.toUpperCase()} 模式未检出显著因果边（可能因文本过短、概念稀疏或 LLaMA 阈值过滤导致）。可尝试增长文本、降低阈值或切换 DEEP 模式。`;
+      ? 'LIGHT 模式仅输出粗粒度结构候选信号。'
+      : `${mode.toUpperCase()} 模式在当前阈值下未检出候选结构信号；这不表示文本不存在因果结构。`;
     edgesBody.innerHTML = `<tr><td colspan="4" class="empty-state">${emptyMsg}</td></tr>`;
   } else {
     edgeList.forEach(e => {
@@ -457,7 +468,7 @@ function renderResult(data) {
     const mode = r.analysis_mode || r.mode || 'light';
     const emptyMsg = mode === 'light'
       ? 'LIGHT 模式未执行反事实扫描。切换 DEEP / SUPER 模式可获得 ΔNLL / ITE 反事实估计。'
-      : `${mode.toUpperCase()} 模式未生成反事实扫描结果（通常因为未检出显著因果边）。`;
+      : `${mode.toUpperCase()} 模式未生成模型反事实扫描结果（常见原因是当前没有候选边）。`;
     scanBody.innerHTML = `<tr><td colspan="5" class="empty-state">${emptyMsg}</td></tr>`;
   } else {
     cfList.forEach(s => {
@@ -476,17 +487,17 @@ function renderResult(data) {
   if (!r.refutations || r.refutations.length === 0) {
     const mode = r.analysis_mode || r.mode || 'light';
     const emptyMsg = mode === 'light'
-      ? 'LIGHT 模式跳过反驳测试。切换 DEEP / SUPER 模式可获得随机共因 / 安慰剂处理 / 数据子集三套反驳检验。'
-      : `${mode.toUpperCase()} 模式未执行反驳测试（通常因为未检出显著因果边，无需/无法反驳）。`;
+      ? 'LIGHT 模式未执行指定扰动的反驳规则检查。反驳检查未触发不证明因果有效性。'
+      : `${mode.toUpperCase()} 模式未执行反驳规则检查；本次无此项诊断结果。`;
     refuteBody.innerHTML = `<tr><td colspan="5" class="empty-state">${emptyMsg}</td></tr>`;
   } else {
   (r.refutations || []).forEach(ref => {
     const tr = document.createElement('tr');
-    const cls = ref.refuted ? 'fail' : 'pass';
+    const cls = ref.refuted ? 'fail' : 'warn';
     const metricStr = ref.display_metric != null
       ? `${escapeHtml(ref.display_label)}=${ref.display_metric < 0.001 ? '&lt;0.01%' : safeFmt(ref.display_metric * 100, 2) + '%'}`
       : '-';
-    tr.innerHTML = `<td>${escapeHtml(ref.method)}</td><td>${safeFmt(r.ate, 4)}</td><td>${safeFmt(ref.new_effect, 4)}</td><td>${metricStr}</td><td><span class="badge ${cls}">${ref.refuted ? 'REFUTED' : 'ROBUST'}</span></td>`;
+    tr.innerHTML = `<td>${escapeHtml(ref.method)}</td><td>${safeFmt(r.ate, 4)}</td><td>${safeFmt(ref.new_effect, 4)}</td><td>${metricStr}</td><td><span class="badge ${cls}" title="仅描述当前指定扰动下的反驳规则结果">${ref.refuted ? '触发反驳' : '未触发反驳规则'}</span></td>`;
     refuteBody.appendChild(tr);
   });
   }
@@ -517,22 +528,33 @@ function renderResult(data) {
     // Tier-A=真算法层(可追溯因果证据)，Tier-B=启发式诊断层(文本特征启发式)
     // 标签弱化显示，避免抢占主信息；hover/focus 时亮起，与 SECTOR 标签风格一致
     const tierTag = safeTier
-      ? `<span class="warrior-tier tier-${safeTier}" title="Tier-${safeTier === 'A' ? 'A 真算法层' : 'B 启发式诊断层'}">T${safeTier}</span>`
+      ? `<span class="warrior-tier tier-${safeTier}" title="Tier-${safeTier === 'A' ? 'A 真算法实现层（非因果验证等级）' : 'B 启发式诊断层'}">T${safeTier}</span>`
       : '';
-    // P1 修缮 (Round 23 §审计前端消费): CCM verdict 语义徽章
-    // ELIGIBLE_BUT_NOT_RUN / HEURISTIC_FALLBACK / NARRATIVE_TEXT → 启发式/未运行
-    // VERIFIABLE → 真算法已运行 (当前代码中不会出现, 保留为未来扩展)
     const verdictText = card.verdict || 'N/A';
     let ccmBadge = '';
     if (key === 'ccm') {
       if (verdictText === 'VERIFIABLE') {
-        ccmBadge = '<span class="badge pass" title="真实CCM算法已运行并验证">真CCM已验证</span>';
+        ccmBadge = '<span class="badge warn" title="CCM 输入序列上观察到收敛；不是现实因果关系的独立证明">CCM 模型内收敛</span>';
+      } else if (verdictText === 'CCM_RUN_NOT_CONVERGED') {
+        ccmBadge = '<span class="badge warn" title="真实 CCM 已调用，但当前输入序列未观察到收敛">CCM 已运行·未收敛</span>';
+      } else if (verdictText === 'CCM_PREPARATION_ERROR') {
+        ccmBadge = '<span class="badge warn" title="CCM 输入准备阶段失败，算法未调用">CCM 准备失败</span>';
+      } else if (verdictText === 'CCM_RUN_ERROR') {
+        ccmBadge = '<span class="badge warn" title="CCM 调用或结果处理发生异常">CCM 调用错误</span>';
       } else if (verdictText === 'ELIGIBLE_BUT_NOT_RUN') {
-        ccmBadge = '<span class="badge warn" title="真算法可导入但未实际调用ccm_with_convergence">启发式覆盖率</span>';
-      } else if (verdictText === 'HEURISTIC_FALLBACK') {
-        ccmBadge = '<span class="badge warn" title="启发式回退, 非真实CCM">启发式回退</span>';
-      } else if (verdictText === 'NARRATIVE_TEXT') {
-        ccmBadge = '<span class="badge warn" title="概念稀疏, 不符合CCM条件">概念稀疏</span>';
+        ccmBadge = '<span class="badge warn" title="满足部分输入资格但未调用 CCM 算法">CCM 未运行</span>';
+      } else if (verdictText === 'HEURISTIC_FALLBACK' || verdictText === 'LOW_TRUST') {
+        ccmBadge = '<span class="badge warn" title="覆盖率启发式不是 CCM 算法结果">启发式覆盖率</span>';
+      } else if (verdictText.startsWith('NARRATIVE_TEXT')) {
+        ccmBadge = '<span class="badge warn" title="概念重复度不足，CCM 未运行">CCM 数据不足</span>';
+      }
+      if (!ccmBadge) {
+        const run = card.metrics?.ccm_algorithm_run;
+        ccmBadge = run === false
+          ? '<span class="badge warn" title="记录明确标记算法未调用">CCM 未调用</span>'
+          : run === true
+            ? '<span class="badge warn" title="算法调用标志已记录，但没有明确 verdict">CCM 已调用·结论未知</span>'
+            : '<span class="badge warn" title="旧任务未记录算法调用状态">CCM 状态未知</span>';
       }
     }
     div.innerHTML = `

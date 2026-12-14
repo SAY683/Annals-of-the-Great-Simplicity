@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +16,24 @@ SPEC.loader.exec_module(sync_product)
 
 
 class SyncProductTests(unittest.TestCase):
+    def test_portable_audit_ignores_git_excluded_local_runtime_but_rejects_packaged_residue(self):
+        audit_path = SCRIPT.parent / 'verify_portable.py'
+        spec = importlib.util.spec_from_file_location('verify_portable_under_test', audit_path)
+        audit = importlib.util.module_from_spec(spec)
+        self.assertIsNotNone(spec and spec.loader)
+        spec.loader.exec_module(audit)
+
+        root = Path(__file__).resolve().parents[1] / 'TRACE Engine(EDM-Takens CCM)'
+        with patch.object(audit.subprocess, 'run', return_value=type('Result', (), {'returncode': 0})()):
+            result = audit.check_no_runtime_artifacts(root)
+        self.assertTrue(result['ok'], result['messages'])
+        self.assertTrue(any('jobs.sqlite' in message and 'Git 忽略' in message for message in result['messages']))
+
+        with patch.object(audit.subprocess, 'run', return_value=type('Result', (), {'returncode': 1})()):
+            result = audit.check_no_runtime_artifacts(root)
+        self.assertFalse(result['ok'])
+        self.assertTrue(any('jobs.sqlite' in message for message in result['messages']))
+
     def test_self_contained_main_never_runs_broad_cleanup_or_migration(self):
         with (
             patch.object(sync_product, '_is_self_contained_target', return_value=True),

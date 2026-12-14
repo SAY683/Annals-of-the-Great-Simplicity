@@ -1,24 +1,10 @@
 """
-Layer 1: 元 SCM 参数流迹提取器
-==============================
-从 TRACE 引擎的 result.json 中提取系统诊断不变量（meta-SCM parameters）。
+Layer 1: TRACE 模型估计与运行诊断提取器
+=====================================
+从 TRACE result.json 提取配置定义的模型估计、运行状态和输入诊断字段。
 
-核心思想:
-  不管文本内容是什么（外交、党建、经济、民生），TRACE 引擎输出的
-  result.json 结构是恒定的。我们提取的不是"词汇频率"，而是"因果系统
-  本身的调节参数"——这些参数在任何文本上都是对齐的。
-
-提取的 20 个不变参数包括:
-  - DoWhy 因果效应: ATE, CI, 可识别性, 反驳次数
-  - 图结构: 节点数, 边数, 密度, 最强信号
-  - 六战士: CCM 覆盖率, EDM 可预测性, HAVOK 线性度, causallearn 共识
-  - 稳定性: 边稳定性, 置换检验 p 值
-  - 执行: 总耗时
-
-用法:
-  from layer1_meta_scm import extract_meta_scm_params
-  params = extract_meta_scm_params(result_json_path)
-  # → { "ate": 28.13, "adj_density": 0.53, ... }
+字段值取决于输入数据、模型图、算法路径和运行配置；它们不是跨文本不变的
+因果系统参数，也不独立证明现实因果关系。
 """
 
 import json
@@ -230,16 +216,20 @@ def extract_meta_scm_params(result_json_path: Path) -> Dict[str, Any]:
     # ccm_verdict: CCM 判定文本
     ccm_verdict = _deep_get(data, "six_warriors.ccm.verdict", "N/A")
     params["ccm_verdict"] = ccm_verdict if ccm_verdict else "N/A"
+    raw_ccm_algorithm_run = _deep_get(
+        data, "six_warriors.ccm.metrics.ccm_algorithm_run", None
+    )
+    if isinstance(raw_ccm_algorithm_run, bool):
+        ccm_algorithm_run = int(raw_ccm_algorithm_run)
+    elif isinstance(raw_ccm_algorithm_run, (int, float)) and raw_ccm_algorithm_run in (0, 1):
+        ccm_algorithm_run = int(raw_ccm_algorithm_run)
+    else:
+        ccm_algorithm_run = None
 
-    # P1 修缮 (Round 23 §审计): ccm_algorithm_run 标注是否调用了真实 ccm_with_convergence.
-    # six_warriors.py 的 _deploy_ccm 当前仅做启发式覆盖率统计, 从未调用真实 CCM 算法.
-    # verdict 语义:
-    #   VERIFIABLE → 真实 CCM 已运行并验证 (当前代码中不会出现, 但保留为未来扩展)
-    #   HEURISTIC_FALLBACK → 启发式回退 (非真实 CCM)
-    #   ELIGIBLE_BUT_NOT_RUN → 符合条件但未运行真实 CCM
-    #   NARRATIVE_TEXT → 不符合条件 (概念频率 < 3)
-    #   N/A → CCM 战士未部署 (LIGHT 模式跳过 six_warriors)
-    params["ccm_algorithm_run"] = 1 if params["ccm_verdict"] == "VERIFIABLE" else 0
+    if ccm_algorithm_run in (0, 1):
+        params["ccm_algorithm_run"] = ccm_algorithm_run
+    else:
+        params["ccm_algorithm_run"] = None
 
     # HAVOK 状态 + 线性占比（P1-g：优先从结构化字段提取，回退到文本正则）
     havok = _deep_get(data, "six_warriors.havok", {})
@@ -273,18 +263,8 @@ def extract_meta_scm_params(result_json_path: Path) -> Dict[str, Any]:
         if col_name not in params:
             params[col_name] = default
 
-    # ── 阶段 4：Phase 2 L1-1 修缮 — 跨算法一致性度量 (consensus_score) ──
-    # 解决问题 (Round 15 R-algo_3): 三方因果算法 (DoWhy/CCM/causallearn)
-    # 各自给出 ATE/ρ/Agree，但缺乏统一的"共识度"度量，下游 EDM 无法
-    # 区分"三方一致"vs"三方背离"的情况。
-    #
-    # 数学定义:
-    #   1. 将三方度量归一化到 [0, 1]:
-    #      - |ATE|/max(|ATE|,1) — DoWhy 因果效应强度
-    #      - (CCM_coverage_pct)/100 — CCM 因果覆盖
-    #      - causallearn_consensus/100 — PC/GES 一致性
-    #   2. consensus_score = 1 - std(norm_values) (共识度: 1=完全一致, 0=完全背离)
-    #   3. consensus_direction = sign(ATE) if ATE 显著且三方同向 else "ambiguous"
+    # ── 阶段 4：历史摘要字段（非跨算法共识） ──
+    # consensus_score 汇总三个异质归一化数值的离散度，不具备共同构念或有效性评分含义。
     params["consensus_score"] = _compute_consensus_score(params)
     params["consensus_direction"] = _compute_consensus_direction(params)
 
@@ -295,17 +275,9 @@ def extract_meta_scm_params(result_json_path: Path) -> Dict[str, Any]:
 
 
 def _compute_consensus_score(params: Dict[str, Any]) -> float:
-    """
-    计算三方因果算法 (DoWhy/CCM/causallearn) 的归一化共识度。
+    """Return the dispersion summary of three heterogeneous normalized fields.
 
-    Round 16 P1 修缮: 修复 std 缩放系数导致的动态范围压缩问题。
-    原实现 `1 - std*2` 在 {0, 0, 1} 完全背离场景下仍返回 ~0.057，
-    未充分利用 [0, 1] 全范围。改为 `1 - std / max_std` 归一化，
-    其中 max_std = √(2/9) ≈ 0.471 为 3 个 [0,1] 值的理论最大标准差。
-
-    Returns:
-        float in [0, 1]: 1=完全一致, 0=完全背离
-                          样本不足(三方均为0)时返回 0.0
+    This legacy metric does not measure agreement among algorithms or causal validity.
     """
     try:
         ate = float(params.get("ate", 0.0) or 0.0)
@@ -317,7 +289,7 @@ def _compute_consensus_score(params: Dict[str, Any]) -> float:
         norm_ccm = min(max(ccm_cov / 100.0, 0.0), 1.0)
         norm_cl = min(max(cl_consensus / 100.0, 0.0), 1.0)
 
-        # 三方全 0 时返回 0.0（无共识可言）
+        # 所有归一化输入都接近零时按该规则返回 0.0；该值不是共识判定。
         if norm_ate < 1e-6 and norm_ccm < 1e-6 and norm_cl < 1e-6:
             return 0.0
 
@@ -326,75 +298,34 @@ def _compute_consensus_score(params: Dict[str, Any]) -> float:
         var_v = sum((v - mean_v) ** 2 for v in values) / 3.0
         std_v = var_v ** 0.5
         # Round 16 P1 修缮: 用理论最大 std (√(2/9)) 归一化到 [0, 1]
-        # 当 values = {0, 0, 1} 时 std_v = √(2/9) ≈ 0.471, consensus = 0
-        # 当 values = {x, x, x} 时 std_v = 0, consensus = 1
+        # 当 values = {0, 0, 1} 时离散度达到该公式的最大值，摘要为 0
+        # 当 values = {x, x, x} 时离散度为 0，摘要为 1
         max_std = (2.0 / 9.0) ** 0.5  # √(2/9) ≈ 0.471
         if max_std < 1e-9:
             return 1.0
-        consensus = max(0.0, min(1.0, 1.0 - std_v / max_std))
-        return float(consensus)
+        dispersion_summary = max(0.0, min(1.0, 1.0 - std_v / max_std))
+        return float(dispersion_summary)
     except Exception as e:
         # ROUND28 P2-05: 返回哨兵值 -1.0 而非 0.0
-        # 0.0 在下游 EDM 中会被误读为"完全无共识", 但实际是计算异常
-        # -1.0 表示"不可用", CSV 中应被识别为缺失值
+        # 0.0 与该字段的合法计算值无法区分；-1.0 表示计算异常
+        # 该值只在调用方显式把哨兵映射为空值后才可按缺失处理
         if os.environ.get("TRACE_TO_EDM_VERBOSE", "0") == "1":
             print(f"[L1] consensus_score 计算异常: {e}")
         return -1.0  # 哨兵值: 不可用
 
 
 def _compute_consensus_direction(params: Dict[str, Any]) -> str:
-    """
-    判断三方因果算法的方向一致性。
-
-    Round 16 P1 修缮: 原实现仅看 ATE 符号，名不副实。
-    现纳入 CCM verdict 与 causallearn 共识数：
-      - ATE 显著 (|ATE| ≥ 1e-3) 且 CCM 非反向 且 causallearn 有共识 → 同向
-      - ATE 显著 但 CCM 反向 → conflicting
-      - ATE 不显著 → ambiguous
-
-    Args:
-        params: 已填充的 L1 参数字典
-
-    Returns:
-        "positive" — ATE > 0 且三方同向
-        "negative" — ATE < 0 且三方同向
-        "conflicting" — ATE 与 CCM 方向冲突
-        "ambiguous" — ATE 不显著或数据不足
-    """
+    """Return a thresholded ATE-sign label, not cross-method direction evidence."""
     try:
         ate = float(params.get("ate", 0.0) or 0.0)
-        ccm_verdict = str(params.get("ccm_verdict", "N/A") or "N/A")
-        cl_consensus = float(params.get("causallearn_consensus", 0.0) or 0.0)
-
-        # ATE 不显著时直接返回 ambiguous
-        if abs(ate) < 1e-3:
+        cl_matches = float(params.get("causallearn_consensus", 0.0) or 0.0)
+        magnitude = abs(ate)
+        if magnitude < 1e-3:
             return "ambiguous"
-
-        ate_direction = "positive" if ate > 0 else "negative"
-
-        # 检测 CCM 反向冲突（CCM verdict 含 "reverse" 且与 ATE 方向相反）
-        ccm_lower = ccm_verdict.lower()
-        has_reverse = "reverse" in ccm_lower
-        has_forward = "forward" in ccm_lower or "bidirectional" in ccm_lower
-
-        # CCM 反向 + ATE 正向 → 冲突
-        # CCM 正向 + ATE 负向 → 冲突
-        # (注：CCM 是 correlation 因果，ATE 是 treatment effect，方向语义不完全等价
-        #  这里采用保守策略：仅在 CCM 明确 reverse 且与 ATE 相反时报告冲突)
-        if has_reverse and not has_forward:
-            if (ate > 0 and "reverse" in ccm_lower) or (ate < 0):
-                # 进一步确认：CCM 显示 X→Y reverse，但 ATE 显示 X 增加导致 Y 减少
-                # 这种情况下方向其实是吻合的（reverse 表示 X 对 Y 是负向因果）
-                # 保守起见，仅当 ATE 与 CCM forward 期望完全相反时报告冲突
-                pass  # 不视为冲突
-
-        # causallearn 共识数为 0 时降低置信度
-        if cl_consensus < 1.0:
-            # causallearn 未发现任何共识边，ATE 方向可信度降低
-            return "ambiguous" if abs(ate) < 0.05 else ate_direction
-
-        return ate_direction
-    except Exception:
+        if cl_matches < 1.0 and magnitude < 0.05:
+            return "ambiguous"
+        return "positive" if ate > 0 else "negative"
+    except (TypeError, ValueError):
         return "ambiguous"
 
 

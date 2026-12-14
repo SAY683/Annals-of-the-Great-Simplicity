@@ -146,7 +146,7 @@ function buildTrajectoryReport() {
     unk_rate: '未知词比例 — 文本中未识别词汇的占比',
     ccm_verdict: 'CCM 裁决 — 非线性验证的定性结论',
     refutations_attempted: '尝试的反驳测试数 — 0 表示 light 模式未运行',
-    ccm_algorithm_run: 'CCM 算法是否执行 — 1 表示运行, 0 表示未运行',
+    ccm_algorithm_run: '真实 CCM 算法是否被调用 — 1=已调用（不代表收敛），0=未调用，空=旧记录无法判别',
     edm_rho_high: 'EDM 高嵌入维 ρ — 高维下的预测相关系数',
     edm_rho_mid: 'EDM 中嵌入维 ρ — 中等维度的预测相关系数',
     havok_status: 'HAVOK 分析状态 — 线性动力学分解是否成功',
@@ -155,8 +155,8 @@ function buildTrajectoryReport() {
     edge_stability_mean: '因果边稳定性均值 — 自助法下边强度的稳定程度',
     permutation_p_value: '置换检验 p 值 — 因果结构的统计显著性',
     total_ms: '总耗时(毫秒) — 该条文本的处理时间',
-    consensus_score: '因果方向共识分 — 方向一致性的定量分数',
-    consensus_direction: '共识方向 — positive/negative/ambiguous',
+    consensus_score: '三个异质归一化数值的离散度摘要 — 不表示方法间共识或因果有效性',
+    consensus_direction: 'ATE 符号与阈值标签 — 不表示多方法方向已确认',
     z_pca_1: '世俗 PCA 第 1 主轴 — 经济/物质维度投影',
     z_pca_2: '世俗 PCA 第 2 主轴 — 社会/权力维度投影',
     z_pca_3: '世俗 PCA 第 3 主轴 — 技术/工具维度投影',
@@ -390,8 +390,11 @@ function buildTrajectoryReportHTML(baseReport) {
     if (col === 'refuted_count' || col === 'refutations_attempted') {
       notes.push('LIGHT 模式不运行反驳测试，0 为正常。');
     }
-    if (col === 'ccm_coverage_pct' || col === 'ccm_algorithm_run') {
-      notes.push('LIGHT 模式不运行 CCM 非线性验证，0 为正常。');
+    if (col === 'ccm_coverage_pct') {
+      notes.push('概念覆盖/资格比例；不表示 CCM 收敛或独立因果验证。');
+    }
+    if (col === 'ccm_algorithm_run') {
+      notes.push('1=真实 CCM 已调用（不代表收敛）；0=未调用；空=旧记录无法判别。');
     }
     if (col.startsWith('dz_')) {
       notes.push('首行空：一阶差分需至少 2 个连续点。');

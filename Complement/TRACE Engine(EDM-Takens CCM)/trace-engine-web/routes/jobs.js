@@ -203,7 +203,7 @@ router.get('/:id/detail', asyncHandler(async (req, res) => {
 //   1. 概览 (任务 ID, 模式, 处理 vs 结果, ATE + CI)
 //   2. 可识别性诊断 (estimand 类型 + 是否可识别 + 解读)
 //   3. 反驳测试 (Robust vs Refuted + 偏差)
-//   4. 显著因果边 (Top 10)
+//   4. TRACE 阈值筛选的候选结构边 (Top 10)
 //   5. 反事实扫描 (ITE + ΔNLL)
 //   6. 概念词汇 (频次 + CCM 资格)
 //   7. 配置与执行附录
@@ -237,13 +237,9 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
     }
   };
 
-  const [resultRes, reportRes] = await Promise.all([
-    safeReadFile(path.join(OUTPUT_DIR, id, 'result.json'), true),
-    safeReadFile(path.join(OUTPUT_DIR, id, 'report.md'), false),
-  ]);
+  const resultRes = await safeReadFile(path.join(OUTPUT_DIR, id, 'result.json'), true);
 
   const r = resultRes.data || {};
-  const reportMd = reportRes.data || '';
   const inputTextPath = path.join(INPUTS_DIR, `${id}.txt`);
   let inputText = '';
   try {
@@ -290,31 +286,39 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
   };
 
   const mode = (r.analysis_mode || job.mode || 'light').toString().toUpperCase();
-  const modeNote = (r.mode || '').includes('模拟') || (r.mode || '').includes('SEM')
-    ? '⚠️ **模式提示**: 本次分析使用 SEM 模拟模式 (结构方程模型生成合成数据), ATE 为模拟估计, 不可识别, 仅用于算法管道完整性验证.'
-    : '';
-  const identifiable = r.identifiable === true;
+  const dataSource = ['synthetic_sem', 'observed'].includes(r.data_source) ? r.data_source : 'unknown';
+  const dataSourceLabel = dataSource === 'synthetic_sem' ? '合成 SEM 数据'
+    : dataSource === 'observed' ? '输入管线标记为观测数据（未独立核验）'
+      : '未知或未记录';
+  const dataSourceDetail = typeof r.data_source_detail === 'string' ? r.data_source_detail : '';
+  const simulationBackend = r.simulation === true || /simulationmodel/i.test(String(r.backend || ''));
+  const dataOriginNote = simulationBackend
+    ? '本次使用 SimulationModel 后端；ATE、置信区间和反驳结果是模型条件下的输出，不是现实世界因果效应证据。'
+    : dataSource === 'synthetic_sem'
+      ? '本次数据由从文本推得的图生成。ATE、置信区间和反驳结果只反映该生成模型下的内部一致性，不能作为现实世界因果效应证据。'
+      : dataSource === 'observed'
+        ? '输入管线将数据标记为外部观测数据；估计仍依赖所给因果图、变量测量和识别假设，不能单独证明现实因果关系。'
+        : '数据来源未知或未记录。不得把本次估计解释为现实世界的观测因果效应。';
+  const backendLabel = simulationBackend
+    ? `${r.backend || '未记录'} + SimulationModel 回退`
+    : r.backend || '未记录';
+  const refutationScope = typeof r.refutation_scope === 'string' && r.refutation_scope
+    ? r.refutation_scope
+    : dataSource === 'synthetic_sem' ? 'internal_consistency_on_synthetic_sem' : 'unknown';
+  const identifiable = typeof r.identifiable === 'boolean' ? r.identifiable : null;
   const ate = r.ate;
-  const ci = r.confidence_interval || [];
+  const ci = Array.isArray(r.confidence_interval) ? r.confidence_interval : [];
   const refutations = r.refutations || [];
   const topEdges = r.top_edges || [];
   const cfScan = r.counterfactual_scan || [];
   const concepts = r.concepts || [];
   const conceptFreq = r.concept_frequencies || {};
   const ccmEligible = r.ccm_eligible_concepts || [];
-  const identifiability = r.identifiability || {};
   const execProfile = r.execution_profile || {};
   const refutedCount = refutations.filter(x => x.refuted).length;
   const robustCount = refutations.length - refutedCount;
 
   const lines = [];
-  // ── 论文生成器: 从字段转译升级为论证文章 (P3 修缮 2026-07-29) ──
-  // 设计意图: 人话版不是 API 字段的 Markdown 包装, 而是基于数据的多维论证报告.
-  // 核心转变:
-  //   旧: 字段表格罗列 + "解读"注释 → 粗制滥造的转译
-  //   新: 论点驱动叙事 + 多云指数置信度 + 分级结论 → 论文基座
-
-  // ── six_warriors 兼容访问 (dict 或 array) ──
   const _sw = r.six_warriors || {};
   const _getWarrior = (id) => {
     if (Array.isArray(_sw)) return _sw.find(w => w && w.warrior_id === id) || null;
@@ -328,108 +332,45 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
   };
   const ccmWarrior = _getWarrior('CCM');
 
-  // ── 多维置信度评分 (论文基座的核心) ──
-  const scoring = {
-    // 维度1: 算法正确性 (基于 CCM 收敛 + 反驳通过率)
-    algoCorrectness: (() => {
-      let score = 5.0; // 基线
-      if (ccmWarrior && ccmWarrior.verdict === 'VERIFIABLE') score += 2.0;
-      if (ccmWarrior && ccmWarrior.verdict === 'ELIGIBLE_BUT_NOT_RUN') score += 0.5;
-      if (refutations.length > 0) {
-        const passRate = robustCount / refutations.length;
-        score += passRate * 2.0;
-      }
-      if (r.n_samples && r.n_samples < 30) score -= 1.5; // 小样本惩罚
-      return Math.max(0, Math.min(10, score));
-    })(),
-    // 维度2: 工程可用性 (基于条件数 + 执行时间)
-    engUsability: (() => {
-      let score = 7.0;
-      const condNum = r.execution_profile?.condition_number ?? r.condition_number;
-      if (condNum != null && isFinite(condNum)) {
-        const cv = typeof condNum === 'number' ? condNum : parseFloat(condNum);
-        if (isFinite(cv)) {
-          if (cv > 1e10) score -= 4.0;
-          else if (cv > 1e6) score -= 2.0;
-          else if (cv > 1e3) score -= 0.5;
-        }
-      }
-      if (job.durationMs > 300000) score -= 1.5; // >5min 惩罚
-      if (r.mode && (r.mode.includes('模拟') || r.mode.includes('SEM'))) score -= 2.0;
-      return Math.max(0, Math.min(10, score));
-    })(),
-    // 维度3: 统计严谨性 (基于样本量 + CI + 反驳)
-    statRigor: (() => {
-      let score = 5.0;
-      const n = r.n_samples || 0;
-      if (n >= 200) score += 3.0;
-      else if (n >= 100) score += 2.0;
-      else if (n >= 50) score += 1.0;
-      else if (n >= 30) score += 0.3;
-      else score -= 1.0;
-      if (ci.length === 2 && ate != null) {
-        const ciWidth = Math.abs(ci[1] - ci[0]);
-        const ateAbs = Math.abs(ate);
-        if (ateAbs > 0 && ciWidth / ateAbs < 2) score += 1.5; // CI 相对窄
-        else if (ciWidth > ateAbs * 5) score -= 1.5; // CI 过宽
-      }
-      if (!identifiable) score -= 2.0; // 不可识别严重降级
-      return Math.max(0, Math.min(10, score));
-    })(),
-    // 维度4: 数据管道完整性 (基于概念数 + 边数 + CCM 覆盖)
-    dataPipeline: (() => {
-      let score = 5.0;
-      if (concepts.length >= 10) score += 2.0;
-      else if (concepts.length >= 5) score += 1.0;
-      else score -= 1.0;
-      if (topEdges.length >= 5) score += 1.5;
-      else if (topEdges.length === 0) score -= 2.0;
-      if (ccmWarrior?.metrics?.CCM_coverage) {
-        const cov = parseFloat(ccmWarrior.metrics.CCM_coverage);
-        if (!isNaN(cov) && cov > 0.15) score += 1.5;
-      }
-      return Math.max(0, Math.min(10, score));
-    })(),
-  };
-  const overallScore = (scoring.algoCorrectness + scoring.engUsability + scoring.statRigor + scoring.dataPipeline) / 4;
-  const confidenceGrade = overallScore >= 8.0 ? 'A (投资级)'
-    : overallScore >= 6.5 ? 'B (可行性验证级)'
-    : overallScore >= 4.5 ? 'C (探索性级)'
-    : 'D (不可下结论)';
-
-  // ── 论点推导 (Thesis Generation) ──
   const treatment = r.treatment || '(未指定)';
   const outcome = r.outcome || '(未指定)';
   const ateSign = ate != null ? (ate > 0 ? '正向' : ate < 0 ? '负向' : '零') : '未知';
-  const ateMag = ate != null ? Math.abs(ate) : 0;
-  const effectStrength = ateMag > 0.5 ? '强' : ateMag > 0.1 ? '中等' : ateMag > 0.01 ? '弱' : '微弱';
-  const thesis = identifiable
-    ? `本研究在 ${mode} 模式下, 基于 ${r.n_samples || '?'} 个样本, 识别出 ${treatment} 对 ${outcome} 存在${ateSign}${effectStrength}因果效应 (ATE=${fmt(ate)}).`
-    : `本研究在 ${mode} 模式下检测到 ${treatment} 与 ${outcome} 之间的关联信号 (ATE=${fmt(ate)}), 但因存在未观测混淆, 因果效应不可识别, 该数值仅为关联性而非因果性.`;
+  const effectStrength = ate == null ? '未知幅度' : Math.abs(ate) > 0.5 ? '较大数值' : Math.abs(ate) > 0.1 ? '中等数值' : Math.abs(ate) > 0.01 ? '较小数值' : '接近零';
+  const thesis = dataSource === 'synthetic_sem' && !simulationBackend
+    ? `本次在 ${mode} 模式下得到 ${treatment} → ${outcome} 的模型条件估计 ATE=${fmt(ate)} (${ateSign}, ${effectStrength})。输入为由推得图生成的合成 SEM 数据，该数值仅用于模型内部一致性与管线检查，不代表现实世界效应。`
+    : dataSource === 'observed' && !simulationBackend
+      ? `本次在 ${mode} 模式下，对被标记为观测数据的输入估计 ${treatment} → ${outcome} 的 ATE=${fmt(ate)} (${ateSign}, ${effectStrength})。解释依赖所给图、测量和识别假设；输入来源未经独立核验，结果本身不证明因果关系。`
+      : `本次在 ${mode} 模式下得到 ${treatment} → ${outcome} 的模型条件估计 ATE=${fmt(ate)} (${ateSign}, ${effectStrength})。数据来源或计算后端不支持将此结果解释为现实世界因果效应。`;
 
   // ── 论文标题 ──
   lines.push(`# ${treatment} → ${outcome}: 因果推断论证报告\n`);
-  lines.push(`> **置信度分级**: ${confidenceGrade} (综合评分 ${overallScore.toFixed(2)}/10)`);
+  lines.push(`> **数据来源**: ${dataSourceLabel}`);
+  if (dataSourceDetail) lines.push(`> **来源详情**: ${dataSourceDetail}`);
+  lines.push(`> **计算后端**: ${backendLabel}`);
+  lines.push(`> **反驳范围**: ${refutationScope}`);
   lines.push(`> **生成时间**: ${fmtTs(new Date().toISOString())} | **任务ID**: \`${id}\` | **模式**: ${mode}`);
-  if (modeNote) lines.push(`> ${modeNote}`);
+  lines.push(`> ${dataOriginNote}`);
   lines.push('');
 
-  // ── 摘要 ──
+  // 摘要
   lines.push('## 摘要\n');
   lines.push(thesis);
   lines.push('');
-  lines.push(`多维度置信度评估显示: 算法正确性 ${scoring.algoCorrectness.toFixed(1)}/10, 工程可用性 ${scoring.engUsability.toFixed(1)}/10, 统计严谨性 ${scoring.statRigor.toFixed(1)}/10, 数据管道完整性 ${scoring.dataPipeline.toFixed(1)}/10. 综合评定为 **${confidenceGrade}**.\n`);
   if (ccmWarrior) {
-    lines.push(`六战士诊断中, CCM 判定为 \`${ccmWarrior.verdict || 'N/A'}\`, ` +
-      (ccmWarrior.metrics?.ccm_rho ? `交叉映射 ρ=${ccmWarrior.metrics.ccm_rho} (方向: ${ccmWarrior.metrics.ccm_direction || 'N/A'}, E=${ccmWarrior.metrics.ccm_E || 'N/A'}).` : '未运行交叉映射.'));
+    const ccmMetrics = ccmWarrior.metrics || {};
+    const ccmRun = ccmMetrics.ccm_algorithm_run;
+    const ccmRunLabel = ccmRun === true ? '算法已调用' : ccmRun === false ? '算法未调用' : '调用状态未知';
+    const ccmRunStatus = ccmMetrics.ccm_run_status || '未记录';
+    const ccmRho = ccmMetrics.ccm_rho ? `，ρ=${ccmMetrics.ccm_rho} (方向: ${ccmMetrics.ccm_direction || 'N/A'}, E=${ccmMetrics.ccm_E || 'N/A'})` : '';
+    lines.push(`六战士诊断中，CCM 判定为 \`${ccmWarrior.verdict || 'N/A'}\`；${ccmRunLabel}，运行状态 ${ccmRunStatus}${ccmRho}。`);
+    lines.push('CCM 调用、收敛与覆盖率是不同的运行信息；模型内收敛不是现实因果关系的独立证明。');
     lines.push('');
   }
 
   // ── 1. 研究问题 ──
   lines.push('## 1. 研究问题与因果假设\n');
   lines.push(`**因果问题**: 干预 ${treatment} 是否会因果地改变 ${outcome} 的取值?\n`);
-  lines.push(`**研究语境**: 基于 ${concepts.length} 个概念词汇的分析, 输入文本经 TRACE 引擎提取因果图, ` +
-    `识别出 ${topEdges.length} 条显著因果边, 概念图谱密度反映文本的因果结构复杂度.\n`);
+  lines.push(`**研究语境**: 基于 ${concepts.length} 个概念词汇的分析，TRACE 阈值筛选出 ${topEdges.length} 条候选边；这些边描述当前算法对输入文本的结构化信号，不等同于经统计检验确认的现实因果关系。\n`);
   if (inputText) {
     const preview = inputText.slice(0, 300) + (inputText.length > 300 ? '...' : '');
     lines.push(`**输入文本摘要**: ${preview.replace(/\n/g, ' ')}\n`);
@@ -443,37 +384,49 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
     : mode === 'SUPER' ? '使用 LLaMA 模型进行 TRACE 提取, 最深度分析.'
     : '未知模式.'));
   lines.push(`**算法栈**: TRACE (ΔNLL 掩码干预) → DoWhy (Pearl 三步反事实) → CCM (收敛交叉映射) → HAVOK (Hankel SVD) → causallearn (PC/GES)\n`);
-  lines.push(`**样本量**: ${r.n_samples || 'N/A'} ${r.n_samples == null ? '⚠️ 未记录' : r.n_samples < 30 ? '⚠️ 小样本 (n<30), 假阳性风险显著' : r.n_samples < 100 ? '⚠ 中等样本, 方向判定需谨慎' : '✓ 样本量充足'}\n`);
+  lines.push(`**样本量**: ${r.n_samples ?? '未记录'} ${r.n_samples == null ? '未记录' : r.n_samples < 30 ? '较小；需结合设计与数据生成过程解读' : '已记录；样本数本身不保证估计有效'}\n`);
 
   // ── 3. 核心发现 ──
   lines.push('## 3. 核心发现\n');
   lines.push('### 3.1 因果效应估计\n');
   lines.push(`**ATE (平均因果效应)**: ${fmt(ate)} (${ateSign}${effectStrength}效应)\n`);
   if (ci.length === 2) {
-    const ciWidth = Math.abs(ci[1] - ci[0]);
-    const ciContainsZero = (ci[0] < 0 && ci[1] > 0) || (ci[0] > 0 && ci[1] < 0);
-    lines.push(`**95% 置信区间**: [${fmt(ci[0])}, ${fmt(ci[1])}] (宽度 ${ciWidth.toFixed(4)})`);
-    lines.push(ciContainsZero ? '> ⚠️ 置信区间包含 0, 因果效应不显著.\n' : '> ✓ 置信区间不包含 0, 因果效应统计显著.\n');
+    const ciLo = ci[0];
+    const ciHi = ci[1];
+    const ciBoundsAvailable = ciLo != null && ciHi != null
+      && Number.isFinite(Number(ciLo)) && Number.isFinite(Number(ciHi))
+      && Number(ciLo) <= Number(ciHi);
+    const ciLower = ciBoundsAvailable ? Number(ciLo) : null;
+    const ciUpper = ciBoundsAvailable ? Number(ciHi) : null;
+    const ciWidth = ciBoundsAvailable ? (ciUpper - ciLower).toFixed(4) : 'N/A';
+    const ciContainsZero = ciBoundsAvailable && ciLower <= 0 && ciUpper >= 0;
+    lines.push(`**95% 置信区间**: [${ciBoundsAvailable ? fmt(ciLower) : 'N/A'}, ${ciBoundsAvailable ? fmt(ciUpper) : 'N/A'}] (宽度 ${ciWidth})`);
+    lines.push(!ciBoundsAvailable
+      ? '> 区间端点缺失或无效；无法判断区间是否包含零。\n'
+      : ciContainsZero
+        ? '> 区间包含零；不能据此排除零效应。\n'
+        : '> 区间不含零；这只是在当前估计器与统计假设下的区间结果，不验证因果识别假设。\n');
   }
-  lines.push(`**可识别性**: ${identifiable ? '✓ 可识别 — 可基于观测数据无偏估计 ATE' : '✗ 不可识别 — 存在未观测混淆, ATE 估计有偏'}\n`);
+  const identifiableLabel = identifiable === true ? '是' : identifiable === false ? '否' : '未记录';
+  lines.push(`**可识别性**: ${identifiableLabel}${identifiable === true ? ' — 仅针对给定图，不验证图、测量或数据来源是否正确' : identifiable === false ? ' — 给定图下不可识别；不应将估计解释为因果效应' : ' — 未记录，不能据此判断'}\n`);
   const condNum = r.execution_profile?.condition_number ?? r.condition_number;
   if (condNum != null && isFinite(condNum)) {
     const cv = typeof condNum === 'number' ? condNum : parseFloat(condNum);
     if (isFinite(cv)) {
       const condStr = cv.toExponential(2);
       if (cv > 1e10) {
-        lines.push(`**设计矩阵条件数**: ${condStr} ⚠️ **严重病态** — OLS 估计方差无穷大, CI 不可信, ATE 数值不可靠.\n`);
+        lines.push(`**设计矩阵条件数**: ${condStr} ⚠️ 严重病态，可能导致数值不稳定；需检查设计矩阵、共线性与区间估计。\n`);
       } else if (cv > 1e6) {
-        lines.push(`**设计矩阵条件数**: ${condStr} ⚠️ 接近病态, CI 应谨慎解读.\n`);
+        lines.push(`**设计矩阵条件数**: ${condStr} ⚠️ 条件数较大，需结合矩阵与估计器诊断解读。\n`);
       } else {
-        lines.push(`**设计矩阵条件数**: ${condStr} ✓ 良好.\n`);
+        lines.push(`**设计矩阵条件数**: ${condStr} (记录值；阈值不能单独判定估计有效性)。\n`);
       }
     }
   }
 
-  lines.push('### 3.2 因果结构发现\n');
+  lines.push('### 3.2 TRACE 候选结构信号\n');
   if (topEdges.length > 0) {
-    lines.push(`识别出 ${topEdges.length} 条显著因果边 (展示前 10):\n`);
+    lines.push(`TRACE 阈值筛选出 ${topEdges.length} 条候选边 (展示前 10)；边方向和强度依赖当前表示与阈值：\n`);
     lines.push('| 排名 | 源 → 目标 | 强度 (ΔNLL) | 方向 |');
     lines.push('|------|-----------|-------------|------|');
     topEdges.slice(0, 10).forEach((e, i) => {
@@ -482,27 +435,25 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
     lines.push('');
     // 因果结构叙事
     const strongest = topEdges[0];
-    lines.push(`> **结构洞察**: 最强因果边为 \`${strongest.source}\` → \`${strongest.target}\` (ΔNLL=${fmt(strongest.strength, 3)}), ` +
+    lines.push(`> **结构洞察**: 最强候选结构信号为 \`${strongest.source}\` → \`${strongest.target}\` (ΔNLL=${fmt(strongest.strength, 3)}), ` +
       `表明在当前文本语境中, "${strongest.source}" 概念的出现对 "${strongest.target}" 概念的预测信息量贡献最大.\n`);
   } else {
-    lines.push('未识别出显著因果边. 这可能表明: (1) 输入文本缺乏明确因果结构; (2) 概念频次不足; (3) 阈值设置过高.\n');
+    lines.push('未得到通过当前阈值的候选边；这不能推出文本中不存在因果结构，也可能与信号强度、表示方式或阈值有关。\n');
   }
 
-  lines.push('### 3.3 稳健性验证\n');
+  lines.push('### 3.3 指定扰动反驳诊断\n');
   if (refutations.length > 0) {
-    lines.push(`反驳测试 ${robustCount}/${refutations.length} 项稳健, ${refutedCount} 项被反驳:\n`);
+    lines.push(`本次反驳测试 ${robustCount}/${refutations.length} 项未触发其反驳规则，${refutedCount} 项触发反驳：\n`);
     lines.push('| 方法 | 原 ATE | 新 ATE | 偏差 | 判定 |');
     lines.push('|------|--------|--------|------|------|');
     refutations.forEach(ref => {
-      const verdict = ref.refuted ? '✗ 被反驳' : '✓ 稳健';
+      const verdict = ref.refuted ? '✗ 触发反驳规则' : '未触发反驳规则';
       lines.push(`| ${ref.method || '?'} | ${fmt(ate)} | ${fmt(ref.new_effect)} | ${fmt(ref.display_metric, 3)} | ${verdict} |`);
     });
     lines.push('');
-    const passRate = robustCount / refutations.length;
-    lines.push(`> **稳健性评估**: 通过率 ${(passRate * 100).toFixed(0)}%. ` +
-      (passRate >= 0.8 ? '✓ 结论可信度高.' : passRate >= 0.5 ? '⚠ 结论中等可信, 部分反驳提示 ATE 可能存在偏倚.' : '✗ 结论可信度低, 多项反驳表明 ATE 可能是统计假象.') + '\n');
+    lines.push(`> **反驳诊断**: ${robustCount}/${refutations.length} 项在本次指定扰动下未触发反驳，${refutedCount} 项触发反驳。该结果只描述已执行的测试，不证明估计稳健或因果假设成立。\n`);
   } else {
-    lines.push('未运行反驳测试 (LIGHT 模式或样本量不足). 稳健性无法评估.\n');
+    lines.push('未运行反驳测试 (LIGHT 模式或样本量不足). 本次没有可报告的反驳诊断.\n');
   }
 
   if (cfScan.length > 0) {
@@ -516,28 +467,30 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
     lines.push('');
   }
 
-  // ── 4. 多维置信度评估 ──
-  lines.push('## 4. 多维置信度评估\n');
-  lines.push('| 维度 | 评分 | 评级 | 关键依据 |');
-  lines.push('|------|------|------|----------|');
-  const gradeStr = (s) => s >= 8 ? 'A' : s >= 6.5 ? 'B' : s >= 4.5 ? 'C' : 'D';
-  lines.push(`| 算法正确性 | ${scoring.algoCorrectness.toFixed(1)}/10 | ${gradeStr(scoring.algoCorrectness)} | ${ccmWarrior?.verdict === 'VERIFIABLE' ? 'CCM 收敛验证通过' : 'CCM 未验证'} + 反驳通过率 ${refutations.length > 0 ? `${Math.round(robustCount / refutations.length * 100)}%` : 'N/A'} |`);
-  lines.push(`| 工程可用性 | ${scoring.engUsability.toFixed(1)}/10 | ${gradeStr(scoring.engUsability)} | 条件数 ${condNum != null && isFinite(condNum) ? '(' + (typeof condNum === 'number' ? condNum : parseFloat(condNum)).toExponential(1) + ')' : 'N/A'} + 耗时 ${(job.durationMs / 1000).toFixed(1)}s |`);
-  lines.push(`| 统计严谨性 | ${scoring.statRigor.toFixed(1)}/10 | ${gradeStr(scoring.statRigor)} | n=${r.n_samples || '?'} + ${identifiable ? '可识别' : '不可识别'} + CI宽度 ${ci.length === 2 ? Math.abs(ci[1] - ci[0]).toFixed(3) : 'N/A'} |`);
-  lines.push(`| 数据管道完整性 | ${scoring.dataPipeline.toFixed(1)}/10 | ${gradeStr(scoring.dataPipeline)} | ${concepts.length} 概念 + ${topEdges.length} 边 + CCM覆盖 ${ccmWarrior?.metrics?.CCM_coverage || 'N/A'} |`);
-  lines.push(`| **综合** | **${overallScore.toFixed(2)}/10** | **${confidenceGrade}** | — |\n`);
+  lines.push('## 4. 运行诊断（非置信度评分）\n');
+  lines.push('| 可观察指标 | 数值 | 解释边界 |');
+  lines.push('|------|------|----------|');
+  const ccmMetrics = ccmWarrior?.metrics || {};
+  const ccmAlgorithmRun = ccmMetrics.ccm_algorithm_run;
+  const ccmRunStatus = ccmMetrics.ccm_run_status || (ccmAlgorithmRun === true ? 'called' : ccmAlgorithmRun === false ? 'not_run' : 'unknown');
+  lines.push(`| CCM 算法调用 | ${ccmAlgorithmRun === true ? '已调用' : ccmAlgorithmRun === false ? '未调用' : '未知（旧记录未标记）'} | 调用、收敛与覆盖率是不同状态 |`);
+  lines.push(`| CCM 运行状态 | ${ccmRunStatus} (${ccmWarrior?.verdict || 'N/A'}) | 收敛或覆盖诊断不是独立因果验证 |`);
+  lines.push(`| 反驳测试 | ${refutations.length > 0 ? `${robustCount}/${refutations.length} 未触发规则` : '未运行'} | 仅描述本次指定扰动结果 |`);
+  lines.push(`| 样本数 | ${r.n_samples ?? '未记录'} | 样本数本身不保证估计有效 |`);
+  lines.push(`| CCM 覆盖 | ${ccmWarrior?.metrics?.CCM_coverage || 'N/A'} | 资格/覆盖比例，不等于收敛显著性 |`);
+  lines.push('');
 
   // ── 5. 局限性声明 ──
   lines.push('## 5. 局限性声明\n');
   const limitations = [];
   if (r.n_samples && r.n_samples < 30) {
-    limitations.push(`**小样本风险**: n=${r.n_samples} < 30, CCM 假阳性率可达 10-40% (基于负控制实验基线), 方向判定不可靠. 建议标注"小样本假阳性风险".`);
+    limitations.push(`**样本量记录**: n=${r.n_samples}。样本数阈值不自动保证统计功效或方向可靠性，需结合数据生成过程和设计评估。`);
   }
   if (r.n_samples && r.n_samples < 100 && r.n_samples >= 30) {
-    limitations.push(`**中等样本**: n=${r.n_samples}, CCM 方向判定需谨慎, 建议仅报告"检测到因果耦合"而非方向.`);
+    limitations.push(`**样本量记录**: n=${r.n_samples}。中等样本数不能单独确定方向估计的可靠性，需结合数据生成过程和设计评估。`);
   }
-  if (!identifiable) {
-    limitations.push('**不可识别性**: 存在未观测混淆路径, ATE 估计有偏, 数值仅为关联性而非因果性.');
+  if (identifiable === false) {
+    limitations.push('**给定图下不可识别**: 当前声明的图与估计策略不能识别目标效应；这是模型条件判断，不是对现实混杂路径的完整测量。');
   }
   if (condNum != null && isFinite(condNum)) {
     const cv = typeof condNum === 'number' ? condNum : parseFloat(condNum);
@@ -545,8 +498,15 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
       limitations.push(`**设计矩阵病态**: 条件数 ${cv.toExponential(2)} > 1e6, OLS 估计方差膨胀, CI 不可信.`);
     }
   }
-  if (r.mode && (r.mode.includes('模拟') || r.mode.includes('SEM'))) {
-    limitations.push('**SEM 模拟模式**: 本次分析使用结构方程模型生成合成数据, ATE 为模拟估计, 不可识别, 仅用于算法管道完整性验证.');
+  if (dataSource === 'synthetic_sem') {
+    limitations.push('**合成数据边界**: 本次数据由从文本推得的图生成；ATE、置信区间和反驳仅用于生成模型下的内部一致性检查，不是现实世界因果效应证据。');
+  } else if (dataSource === 'observed') {
+    limitations.push('**观测数据边界**: 来源标签未经独立核验。可识别性仅针对给定因果图；未建模混杂、测量误差和模型设定仍可能使估计偏误。');
+  } else {
+    limitations.push('**来源不明**: 未记录足够的数据来源信息，ATE 和区间不得解释为现实世界因果效应。');
+  }
+  if (simulationBackend) {
+    limitations.push('**模型后端回退**: 本次使用 SimulationModel 后端；结果是模型条件下的模拟量。');
   }
   if (mode === 'LIGHT') {
     limitations.push('**LIGHT 模式限制**: 跳过 DoWhy 反驳和 CCM 真算法, 稳健性和方向验证缺失.');
@@ -560,25 +520,12 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
     lines.push('');
   }
 
-  // ── 6. 分级结论 ──
-  lines.push('## 6. 结论\n');
-  let conclusionStrength;
-  if (overallScore >= 8.0) {
-    conclusionStrength = '**强结论** (投资级置信度)';
-  } else if (overallScore >= 6.5) {
-    conclusionStrength = '**中等结论** (可行性验证级)';
-  } else if (overallScore >= 4.5) {
-    conclusionStrength = '**弱结论** (探索性级)';
-  } else {
-    conclusionStrength = '**不可下结论** (证据不足)';
-  }
-  lines.push(`### ${conclusionStrength}\n`);
-  lines.push(`基于 ${r.n_samples || '?'} 个样本的 ${mode} 模式分析, ` +
-    `${identifiable ? `可以` : '不能'}从观测数据中无偏估计 ${treatment} 对 ${outcome} 的因果效应. ` +
-    `ATE=${fmt(ate)} ${ci.length === 2 ? `(95% CI: [${fmt(ci[0])}, ${fmt(ci[1])}])` : ''}, ` +
-    `综合置信度 ${overallScore.toFixed(2)}/10 (${confidenceGrade}).\n`);
-  lines.push(`> **数据基座**: 本结论由 ${concepts.length} 概念 / ${topEdges.length} 因果边 / ${refutations.length} 反驳测试 / ${cfScan.length} 反事实扫描 / 六战士诊断 共同支撑, ` +
-    `并非单一指标判定, 而是多云指数标签的参数化论证基座.\n`);
+  // ── 6. 结论边界 ──
+  lines.push('## 6. 结论边界\n');
+  lines.push(thesis);
+  lines.push(`\n给定图下可识别: ${identifiableLabel}；此属性不验证图结构或因果假设。数据来源: ${dataSourceLabel}；反驳范围: ${refutationScope}。`);
+  lines.push('本报告不提供经过校准的因果置信等级、投资评级或现实因果效应证明。\n');
+  lines.push(`> **运行记录**: ${concepts.length} 个概念 / ${topEdges.length} 条候选边 / ${refutations.length} 项反驳检查 / ${cfScan.length} 项反事实扫描。这些是实现路径和模型条件输出的记录，不构成独立科学验证。\n`);
 
   // ── 附录 ──
   lines.push('---\n');
@@ -615,16 +562,8 @@ router.get('/:id/export/md', asyncHandler(async (req, res) => {
     lines.push('```\n');
   }
 
-  // 原 report.md 附在末尾
-  if (reportMd) {
-    lines.push('## 附录 D: 原始 report.md\n');
-    lines.push(reportMd);
-    lines.push('');
-  }
-
   lines.push('---');
-  lines.push(`_本论证报告由 TRACE Engine Web 论文生成器自动生成于 ${fmtTs(new Date().toISOString())}. ` +
-    `基于多维置信度评分模型, 非简单字段转译. 报告遵循"分级结论 + 局限披露"原则._`);
+  lines.push(`_本论证报告由 TRACE Engine Web 根据任务结果字段自动转译于 ${fmtTs(new Date().toISOString())}；这是模型条件下的估计与运行诊断，不是经校准的因果置信等级、投资评级或现实因果效应证明。_`);
 
   const mdContent = lines.join('\n');
 

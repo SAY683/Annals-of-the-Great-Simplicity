@@ -69,17 +69,33 @@ def check_no_runtime_artifacts(root: Path) -> dict:
     """检查便携目录是否被运行时产物污染。
 
     P1 修缮（2026-08-03）: 扩展覆盖 edm-takens-web 的 jobs.sqlite 防护。
-    病灶: backend/job_store.py 默认将 jobs.sqlite 写入 edm-takens-web/ 根目录,
-    若 sync_product.py 的 ignore 未排除（已修复）, 该文件会被反向同步到便携目录,
-    携带旧任务历史与可能的敏感数据。此检查作为契约验证的最后一道防线。
+    在 Git 工作树内，明确由 Git 忽略的本机运行态仅告警并保留（git archive 不会收录）；
+    在无 .git 元数据的便携成品目录中，SQLite/数据库残留仍判定为污染。
     """
     result = {'name': '运行时产物污染', 'ok': True, 'messages': []}
     bad_patterns = ['web_*_result*.json', 'test_min*.bat', '18)']
     web_root = root / 'trace-engine-web'
     found = []
+    ignored_local = set()
+
+    def record_artifact(path: Path, label: str) -> None:
+        try:
+            relative_path = path.relative_to(root).as_posix()
+            ignored = subprocess.run(
+                ['git', '-C', str(root), 'check-ignore', '-q', '--', relative_path],
+                capture_output=True,
+                timeout=5,
+            ).returncode == 0
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            ignored = False
+        if ignored:
+            ignored_local.add(relative_path)
+        else:
+            found.append(label)
+
     for pat in bad_patterns:
         for f in web_root.glob(pat):
-            found.append(f.name)
+            record_artifact(f, f.name)
     # outputs/ / uploads/ 是正常运行时目录，仅在其包含非空内容时视为污染
     for name in ['outputs', 'uploads']:
         p = web_root / name
@@ -87,9 +103,9 @@ def check_no_runtime_artifacts(root: Path) -> dict:
             try:
                 children = list(p.iterdir())
                 if children:
-                    found.append(f'{name}/ ({len(children)} 项内容)')
+                    record_artifact(p, f'{name}/ ({len(children)} 项内容)')
             except PermissionError:
-                found.append(f'{name}/ (无法读取)')
+                record_artifact(p, f'{name}/ (无法读取)')
 
     # P1 修缮: 扩展覆盖 edm-takens-web 的运行时产物
     edm_web = root / 'edm-takens-web'
@@ -98,7 +114,7 @@ def check_no_runtime_artifacts(root: Path) -> dict:
         for pat in ['jobs.sqlite', '*.sqlite', '*.sqlite-journal',
                     '*.sqlite-wal', '*.sqlite-shm', '*.db']:
             for f in edm_web.glob(pat):
-                found.append(f'edm-takens-web/{f.name}')
+                record_artifact(f, f'edm-takens-web/{f.name}')
         # 非空 outputs/ uploads/ results/ 目录
         # P0 修缮（ROUND32 三视角评审-架构师）: 新增 results/ 检查,
         # results/<job_id>/config_*.json 含开发者用户名绝对路径, 必须排除.
@@ -108,13 +124,16 @@ def check_no_runtime_artifacts(root: Path) -> dict:
                 try:
                     children = list(p.iterdir())
                     if children:
-                        found.append(f'edm-takens-web/{name}/ ({len(children)} 项内容)')
+                        record_artifact(p, f'edm-takens-web/{name}/ ({len(children)} 项内容)')
                 except PermissionError:
-                    found.append(f'edm-takens-web/{name}/ (无法读取)')
+                    record_artifact(p, f'edm-takens-web/{name}/ (无法读取)')
         # 日志文件
         for f in edm_web.glob('*.log'):
-            found.append(f'edm-takens-web/{f.name}')
+            record_artifact(f, f'edm-takens-web/{f.name}')
 
+    if ignored_local:
+        result['messages'].append(
+            f'保留 Git 忽略的本机运行态（不会进入 git archive）: {sorted(ignored_local)}')
     if found:
         result['ok'] = False
         result['messages'].append(f'发现残留: {found}')

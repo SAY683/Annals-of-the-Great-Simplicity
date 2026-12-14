@@ -6,7 +6,9 @@
   - assemble_all_six 返回 6 个 warrior card
 """
 import sys
+import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -22,7 +24,9 @@ from six_warriors import (
     WarriorCard,
     assemble_all_six,
     _deploy_trace,
+    _deploy_ccm,
 )
+import six_warriors
 from counterfactual_bridge import TRACE2DoWhy
 
 
@@ -91,6 +95,148 @@ def test_deploy_trace_signal_ok_threshold():
     card_no_bridge = _deploy_trace(adj, tokens, bridge=None)
     # bridge=None → getattr(None, 'threshold', 0.03) = 0.03 → 0.3 阈值 → 0.2 < 0.3 → WEAK
     assert card_no_bridge.verdict == "SIGNAL_WEAK"
+
+
+# ════════════════════════════════════════════════════════════════
+# 4. CCM 调用状态溯源
+# ════════════════════════════════════════════════════════════════
+
+def _eligible_ccm_input():
+    tokens = ["甲", "乙", "丙"] * 12
+    adjacency = np.array([
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.5],
+        [0.0, 0.0, 0.0],
+    ])
+    return adjacency, tokens, ["甲", "乙", "丙"]
+
+
+def test_ccm_preparation_failure_is_not_counted_as_algorithm_run(monkeypatch):
+    adjacency, tokens, concepts = _eligible_ccm_input()
+    monkeypatch.setattr(six_warriors, "_CCM_AVAILABLE", True)
+    monkeypatch.setattr(six_warriors, "_build_ccm_timeseries", lambda *args: (_ for _ in ()).throw(ValueError("prepare")))
+
+    card = _deploy_ccm(adjacency, tokens, concepts)
+
+    assert card.verdict == "CCM_PREPARATION_ERROR"
+    assert card.metrics["ccm_algorithm_run"] is False
+    assert card.metrics["ccm_run_status"] == "preparation_error"
+
+
+def test_ccm_call_error_records_algorithm_run(monkeypatch):
+    adjacency, tokens, concepts = _eligible_ccm_input()
+    monkeypatch.setattr(six_warriors, "_CCM_AVAILABLE", True)
+    monkeypatch.setattr(six_warriors, "_build_ccm_timeseries", lambda *args: (np.zeros((30, 2)), "甲", "乙"))
+    monkeypatch.setattr(six_warriors, "ccm_with_convergence", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("run")))
+
+    card = _deploy_ccm(adjacency, tokens, concepts)
+
+    assert card.verdict == "CCM_RUN_ERROR"
+    assert card.metrics["ccm_algorithm_run"] is True
+    assert card.metrics["ccm_run_status"] == "error"
+
+
+def test_ccm_run_without_convergence_is_still_counted(monkeypatch):
+    adjacency, tokens, concepts = _eligible_ccm_input()
+    monkeypatch.setattr(six_warriors, "_CCM_AVAILABLE", True)
+    monkeypatch.setattr(six_warriors, "_build_ccm_timeseries", lambda *args: (np.zeros((30, 2)), "甲", "乙"))
+    monkeypatch.setattr(six_warriors, "ccm_with_convergence", lambda *args, **kwargs: {
+        "forward": {"is_converging": False},
+        "reverse": {"is_converging": False},
+    })
+
+    card = _deploy_ccm(adjacency, tokens, concepts)
+
+    assert card.verdict == "CCM_RUN_NOT_CONVERGED"
+    assert card.metrics["ccm_algorithm_run"] is True
+    assert card.metrics["ccm_run_status"] == "completed"
+
+
+def test_ccm_convergence_and_data_ineligibility_have_distinct_status(monkeypatch):
+    adjacency, tokens, concepts = _eligible_ccm_input()
+    monkeypatch.setattr(six_warriors, "_CCM_AVAILABLE", True)
+    monkeypatch.setattr(six_warriors, "_build_ccm_timeseries", lambda *args: (np.zeros((30, 2)), "甲", "乙"))
+    monkeypatch.setattr(six_warriors, "ccm_with_convergence", lambda *args, **kwargs: {
+        "forward": {"is_converging": True, "final_rho": 0.7},
+        "reverse": {"is_converging": False},
+    })
+
+    converged = _deploy_ccm(adjacency, tokens, concepts)
+    ineligible = _deploy_ccm(adjacency, ["甲", "乙"], concepts)
+
+    assert converged.verdict == "VERIFIABLE"
+    assert converged.metrics["ccm_algorithm_run"] is True
+    assert converged.metrics["ccm_run_status"] == "converged"
+    assert ineligible.verdict.startswith("NARRATIVE_TEXT")
+    assert ineligible.metrics["ccm_algorithm_run"] is False
+    assert ineligible.metrics["ccm_run_status"] == "not_run"
+
+
+def test_bridge_report_discloses_source_label_and_backend():
+    bridge = TRACE2DoWhy(
+        np.array([[0.0, 1.0], [0.0, 0.0]]), ["甲", "乙"], simulation=True
+    )
+    bridge.data_source = "synthetic_sem"
+    bridge.data_source_detail = "SEM generated from concept adjacency; n_samples=1000"
+
+    synthetic_report = bridge.report()
+
+    assert "数据来源标签: synthetic_sem（合成 SEM）" in synthetic_report
+    assert "来源详情: SEM generated from concept adjacency; n_samples=1000" in synthetic_report
+    assert "计算后端: SimulationModel（模拟回退）" in synthetic_report
+    assert "来源标签不代表来源真实性核验" in synthetic_report
+
+    bridge.data_source = "observed"
+    bridge.data_source_detail = "external data; n_samples=24"
+    observed_report = bridge.report()
+
+    assert "observed（调用方提供的输入标签，未独立核验）" in observed_report
+    assert "来源详情: external data; n_samples=24" in observed_report
+
+
+def test_causallearn_empty_output_is_not_interpreted_as_trace_proof(monkeypatch):
+    n = 80
+    names = [f"概念{i}" for i in range(3)]
+    bridge = SimpleNamespace(
+        data_df=SimpleNamespace(values=np.random.default_rng(42).normal(size=(n, 3))),
+        token_list=names,
+        concept_idx={name: i for i, name in enumerate(names)},
+        concept_names=names,
+        significant_edges=[("概念0", "概念1", 1.0), ("概念1", "概念2", 0.9),
+                           ("概念0", "概念2", 0.8), ("概念2", "概念0", 0.7),
+                           ("概念1", "概念0", 0.6), ("概念2", "概念1", 0.5)],
+    )
+
+    def no_edges(*args, **kwargs):
+        return SimpleNamespace(G=SimpleNamespace(get_graph_edges=lambda: []))
+
+    pc_module = types.ModuleType("causallearn.search.ConstraintBased.PC")
+    pc_module.pc = no_edges
+    ges_module = types.ModuleType("causallearn.search.ScoreBased.GES")
+    ges_module.ges = lambda *args, **kwargs: {"G": SimpleNamespace(get_graph_edges=lambda: [])}
+    modules = {
+        "causallearn": types.ModuleType("causallearn"),
+        "causallearn.search": types.ModuleType("causallearn.search"),
+        "causallearn.search.ConstraintBased": types.ModuleType("causallearn.search.ConstraintBased"),
+        "causallearn.search.ConstraintBased.PC": pc_module,
+        "causallearn.search.ScoreBased": types.ModuleType("causallearn.search.ScoreBased"),
+        "causallearn.search.ScoreBased.GES": ges_module,
+    }
+    pc_parent = modules["causallearn.search.ConstraintBased"]
+    pc_parent.PC = pc_module
+    ges_parent = modules["causallearn.search.ScoreBased"]
+    ges_parent.GES = ges_module
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    card = six_warriors._deploy_causallearn(bridge)
+
+    assert card.verdict == (
+        "TRACE_ONLY — no matching causallearn edges under current comparison (N=80)"
+    )
+    assert "causallearn 当前输出边较少" in " ".join(card.findings)
+    assert "不可替代" not in " ".join(card.findings)
+    assert "proves TRACE value" not in card.verdict
 
 
 # ════════════════════════════════════════════════════════════════

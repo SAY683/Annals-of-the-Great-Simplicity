@@ -449,22 +449,28 @@ function renderResultMetrics(r) {
   const ciVal = r.confidence_interval
     ? `[${safeFmt(r.confidence_interval[0], 2)}, ${safeFmt(r.confidence_interval[1], 2)}]`
     : '-';
-  const identifiableVal = r.identifiable ? 'YES' : 'NO';
-  const refutedVal = r.refutations
+  const identifiableVal = r.identifiable === true ? 'YES (given graph)' : r.identifiable === false ? 'NO (given graph)' : 'UNKNOWN';
+  const refutedVal = Array.isArray(r.refutations)
     ? `${r.refutations.filter(x => x.refuted).length}/${r.refutations.length}`
     : '-';
   // P2 修缮 (Round 23 §8): 历史任务也显示语义徽章, 与 render.js 保持一致
   // 区分 LIGHT(0/0 未测试) vs DEEP/SUPER(0/3 全通过)
-  const refutationsAttempted = r.refutations ? r.refutations.length : 0;
-  const refutedSemantic = refutationsAttempted === 0
-    ? '<span class="badge warn" title="LIGHT模式跳过反驳测试">未测试</span>'
-    : (r.refutations.filter(x => x.refuted).length === 0
-        ? '<span class="badge pass" title="3次反驳测试全部通过">3/3 通过</span>'
-        : `<span class="badge fail">${r.refutations.filter(x => x.refuted).length}/3 被反驳</span>`);
+  const refutations = Array.isArray(r.refutations) ? r.refutations : [];
+  const refutedCount = refutations.filter(ref => ref.refuted).length;
+  const refutedSemantic = refutations.length === 0
+    ? '<span class="badge warn" title="本次未执行反驳检查">未测试</span>'
+    : refutedCount === 0
+      ? '<span class="badge warn" title="当前指定扰动未触发反驳规则；不是因果有效性证明">指定扰动下未触发反驳</span>'
+      : `<span class="badge fail">${refutedCount}/${refutations.length} 触发反驳</span>`;
   const modeVal = (r.analysis_mode || 'light').toUpperCase();
   const durationVal = r.execution_profile && r.execution_profile.total_ms != null
     ? `${safeFmt(r.execution_profile.total_ms / 1000, 2)}s`
     : '-';
+  const sixWarriors = r.six_warriors || {};
+  const ccmCard = Array.isArray(sixWarriors)
+    ? sixWarriors.find(card => card?.warrior_id?.toLowerCase() === 'ccm') || {}
+    : sixWarriors.ccm || sixWarriors.CCM || {};
+  const ccmVerdict = String(ccmCard.verdict || '');
   // P2 修缮 (Round 23 §8): signal_type 语义徽章 (区分共现计数 vs 真实ΔNLL)
   const diag = r.data_diagnostics || {};
   const signalType = diag.signal_type;
@@ -474,19 +480,29 @@ function renderResultMetrics(r) {
   } else if (signalType === 'co_occurrence') {
     signalBadge = '<span class="badge warn" title="LIGHT/DEEP模式共现计数">共现计数</span>';
   }
-  // P2 修缮 (Round 23 §8): CCM verdict 语义徽章
-  const sixWarriors = r.six_warriors || {};
-  const ccmCard = sixWarriors.ccm || {};
-  const ccmVerdict = ccmCard.verdict;
   let ccmBadge = '';
   if (ccmVerdict === 'VERIFIABLE') {
-    ccmBadge = '<span class="badge pass" title="真实CCM算法已运行">真CCM已验证</span>';
+    ccmBadge = '<span class="badge warn" title="CCM 输入序列上观察到收敛；不是现实因果关系的独立证明">CCM 模型内收敛</span>';
+  } else if (ccmVerdict === 'CCM_RUN_NOT_CONVERGED') {
+    ccmBadge = '<span class="badge warn" title="真实 CCM 已运行，但当前输入序列未观察到收敛">CCM 已运行·未收敛</span>';
+  } else if (ccmVerdict === 'CCM_PREPARATION_ERROR') {
+    ccmBadge = '<span class="badge warn" title="CCM 输入准备阶段失败，算法未调用">CCM 准备失败</span>';
+  } else if (ccmVerdict === 'CCM_RUN_ERROR') {
+    ccmBadge = '<span class="badge warn" title="CCM 调用或结果处理发生异常，未得到收敛结果">CCM 调用错误</span>';
   } else if (ccmVerdict === 'ELIGIBLE_BUT_NOT_RUN') {
-    ccmBadge = '<span class="badge warn" title="真算法可导入但未实际调用">启发式覆盖率</span>';
-  } else if (ccmVerdict === 'HEURISTIC_FALLBACK') {
-    ccmBadge = '<span class="badge warn" title="启发式回退, 非真实CCM">启发式回退</span>';
-  } else if (ccmVerdict === 'NARRATIVE_TEXT') {
-    ccmBadge = '<span class="badge warn" title="概念稀疏, 不符合CCM条件">概念稀疏</span>';
+    ccmBadge = '<span class="badge warn" title="符合资格但未调用 CCM；可查看原因">CCM 未运行</span>';
+  } else if (ccmVerdict === 'HEURISTIC_FALLBACK' || ccmVerdict === 'LOW_TRUST') {
+    ccmBadge = '<span class="badge warn" title="仅使用启发式覆盖率，不是 CCM 算法结果">启发式覆盖率</span>';
+  } else if (ccmVerdict.startsWith('NARRATIVE_TEXT')) {
+    ccmBadge = '<span class="badge warn" title="概念重复度不足，CCM 未运行">CCM 数据不足</span>';
+  }
+  if (!ccmBadge) {
+    const run = ccmCard.metrics?.ccm_algorithm_run;
+    ccmBadge = run === false
+      ? '<span class="badge warn" title="记录明确标记算法未调用">CCM 未调用</span>'
+      : run === true
+        ? '<span class="badge warn" title="算法调用标志已记录，但没有明确 verdict">CCM 已调用·结论未知</span>'
+        : '<span class="badge warn" title="旧任务未记录算法调用状态">CCM 状态未知</span>';
   }
 
   const metrics = [
@@ -518,10 +534,10 @@ function renderResultMetrics(r) {
     { k: 'Outcome', v: r.outcome },
     { k: 'Threshold', v: r.threshold ?? 0.03 },
     { k: 'Window Size', v: r.window_size ?? 8 },
-    { k: 'Backend', v: r.backend ?? 'DoWhy' },
+    { k: 'Backend', v: r.simulation === true || /simulationmodel/i.test(String(r.backend || '')) ? 'SimulationModel' : r.backend || '未记录' },
     { k: 'Estimand Type', v: r.estimand_type ?? 'N/A' },
     { k: 'N Samples', v: r.n_samples ?? '-' },
-    { k: 'Identifiable', v: r.identifiable ? 'YES' : 'NO' },
+    { k: 'Identifiable', v: identifiableVal },
   ];
   const paramsHtml = params.map(p =>
     `<div class="param"><span class="k">${escapeHtml(p.k)}</span><span class="v">${escapeHtml(String(p.v ?? 'N/A'))}</span></div>`
@@ -533,15 +549,15 @@ function renderResultMetrics(r) {
     const edgesRows = r.top_edges.slice(0, 10).map(e =>
       `<tr><td>${escapeHtml(e.source)}</td><td>${escapeHtml(e.target)}</td><td>${safeFmt(e.strength, 3)}</td><td>${escapeHtml(e.direction || '→')}</td></tr>`
     ).join('');
-    html += `<h3 class="section-title">// TOP CAUSAL EDGES (top 10)</h3>` +
+    html += `<h3 class="section-title">// TOP CANDIDATE STRUCTURE SIGNALS (top 10)</h3>` +
       `<table><thead><tr><th>SOURCE</th><th>TARGET</th><th>STRENGTH</th><th>DIRECTION</th></tr></thead><tbody>${edgesRows}</tbody></table>`;
   }
 
   // Refutation tests
   if (r.refutations && r.refutations.length > 0) {
     const refuteRows = r.refutations.map(ref => {
-      const cls = ref.refuted ? 'fail' : 'pass';
-      return `<tr><td>${escapeHtml(ref.method)}</td><td>${safeFmt(r.ate, 4)}</td><td>${safeFmt(ref.new_effect, 4)}</td><td><span class="badge ${cls}">${ref.refuted ? 'REFUTED' : 'ROBUST'}</span></td></tr>`;
+    const cls = ref.refuted ? 'fail' : 'warn';
+      return `<tr><td>${escapeHtml(ref.method)}</td><td>${safeFmt(r.ate, 4)}</td><td>${safeFmt(ref.new_effect, 4)}</td><td><span class="badge ${cls}" title="仅描述当前指定扰动下的反驳规则结果">${ref.refuted ? '触发反驳' : '未触发反驳规则'}</span></td></tr>`;
     }).join('');
     html += `<h3 class="section-title">// REFUTATION TESTS</h3>` +
       `<table><thead><tr><th>METHOD</th><th>ORIGINAL</th><th>NEW EFFECT</th><th>VERDICT</th></tr></thead><tbody>${refuteRows}</tbody></table>`;
@@ -561,7 +577,7 @@ function renderResultMetrics(r) {
     </h3>`;
     html += `<div id="detailMatrixView">${matrixHtml || '<div class="empty-state">无邻接矩阵数据</div>'}</div>`;
     html += `<div id="detailTopologyView" class="hidden">
-      <h3 class="section-title">// 3D CAUSAL TOPOLOGY (高维空间拓扑)</h3>
+      <h3 class="section-title">// 3D CANDIDATE STRUCTURE SIGNALS (高维空间结构信号)</h3>
       <div id="detailTopologyWrap" style="position:relative;width:100%;height:min(50vh,420px);border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#05070a;">
         <canvas id="detailTopologyCanvas" style="width:100%;height:100%;display:block;"></canvas>
         <div style="position:absolute;top:6px;right:8px;display:flex;gap:6px;">
@@ -571,7 +587,7 @@ function renderResultMetrics(r) {
       </div>
     </div>`;
     html += `<div id="detailTopology2DView" class="hidden">
-      <h3 class="section-title">// 2D CAUSAL NETWORK (坍缩网络图谱)</h3>
+      <h3 class="section-title">// 2D CANDIDATE STRUCTURE NETWORK (坍缩结构信号网络)</h3>
       <div id="detailTopology2DWrap" style="position:relative;width:100%;height:min(50vh,420px);border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#05070a;">
         <canvas id="detailTopology2DCanvas" style="width:100%;height:100%;display:block;"></canvas>
         <div style="position:absolute;top:6px;right:8px;display:flex;gap:6px;">

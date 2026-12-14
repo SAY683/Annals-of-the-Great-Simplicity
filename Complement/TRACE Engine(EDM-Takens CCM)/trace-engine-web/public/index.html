@@ -277,7 +277,7 @@
           <div id="adjMatrixWrap"></div>
         </div>
         <div id="mainTopologyView" class="hidden">
-          <h3 class="section-title">// 3D CAUSAL TOPOLOGY (高维空间拓扑)</h3>
+          <h3 class="section-title">// 3D CANDIDATE STRUCTURE SIGNALS (高维空间结构信号)</h3>
           <div id="topologyWrap" style="position:relative;width:100%;height:min(50vh,420px);border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#05070a;">
             <canvas id="topologyCanvas" style="width:100%;height:100%;display:block;"></canvas>
             <div style="position:absolute;top:6px;right:8px;display:flex;gap:6px;">
@@ -287,7 +287,7 @@
           </div>
         </div>
         <div id="mainTopology2DView" class="hidden">
-          <h3 class="section-title">// 2D CAUSAL NETWORK (坍缩网络图谱)</h3>
+          <h3 class="section-title">// 2D CANDIDATE STRUCTURE NETWORK (坍缩结构信号网络)</h3>
           <div id="topology2DWrap" style="position:relative;width:100%;height:min(50vh,420px);border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#05070a;">
             <canvas id="topology2DCanvas" style="width:100%;height:100%;display:block;"></canvas>
             <div style="position:absolute;top:6px;right:8px;display:flex;gap:6px;">
@@ -299,7 +299,7 @@
         <h3 class="section-title">// STABILITY & ROBUSTNESS</h3>
         <div id="stabilityPanel"></div>
 
-        <h3 class="section-title">// TOP CAUSAL EDGES</h3>
+        <h3 class="section-title">// TOP CANDIDATE STRUCTURE SIGNALS</h3>
         <table>
           <thead><tr><th>SOURCE</th><th>TARGET</th><th>STRENGTH</th><th>DIRECTION</th></tr></thead>
           <tbody id="edgesBody"></tbody>
@@ -333,17 +333,17 @@
        jobs.js 处理任务历史；app.js 最后加载，声明 DOM 引用、附加监听器、执行初始化。 -->
   </div>
 
-  <script src="/js/schema.js?v=20261017a"></script>
-  <script src="/js/sse.js?v=20261017a"></script>
-  <script src="/js/render.js?v=20261017a"></script>
-  <script src="/js/adjacency-matrix.js?v=20261017a"></script>
-  <script src="/js/topology3d.js?v=20261017a"></script>
-  <script src="/js/topology2d.js?v=20261017a"></script>
-  <script src="/js/topology-toggle.js?v=20261017a"></script>
-  <script src="/js/jobs.js?v=20261017a"></script>
-  <script src="/js/app.js?v=20261017a"></script>
+  <script src="/js/schema.js?v=20261212a"></script>
+  <script src="/js/sse.js?v=20261212a"></script>
+  <script src="/js/render.js?v=20261212a"></script>
+  <script src="/js/adjacency-matrix.js?v=20261212a"></script>
+  <script src="/js/topology3d.js?v=20261212a"></script>
+  <script src="/js/topology2d.js?v=20261212a"></script>
+  <script src="/js/topology-toggle.js?v=20261212a"></script>
+  <script src="/js/jobs.js?v=20261212a"></script>
+  <script src="/js/app.js?v=20261212a"></script>
   <!-- P1-2 (§20.12): BASE 导航隧道模式自适应, 替代 9 处硬编码 127.0.0.1:PORT -->
   <!-- OPT-7 (2026-07-30 审计): 抽取为外部文件, 配合 CSP 移除 unsafe-inline -->
-  <script src="/js/base_nav.js?v=20261017a"></script>
+  <script src="/js/base_nav.js?v=20261212a"></script>
 </body>
 </html>

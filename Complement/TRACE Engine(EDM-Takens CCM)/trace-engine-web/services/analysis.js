@@ -556,19 +556,37 @@ function buildSuperReport(payload) {
   const stability = payload.stability_analysis || {};
   const diag = payload.data_diagnostics || {};
   const execProfile = payload.execution_profile || {};
+  const dataSource = ['synthetic_sem', 'observed'].includes(payload.data_source) ? payload.data_source : 'unknown';
+  const dataSourceLabel = dataSource === 'synthetic_sem' ? '合成 SEM 数据'
+    : dataSource === 'observed' ? '输入管线标记为观测数据（未独立核验）'
+      : '未知或未记录';
+  const dataSourceDetail = typeof payload.data_source_detail === 'string' ? payload.data_source_detail : '';
+  const refutationScope = payload.refutation_scope || (dataSource === 'synthetic_sem' ? 'internal_consistency_on_synthetic_sem' : 'unknown');
+  const simulationBackend = payload.simulation === true || /simulationmodel/i.test(String(payload.backend || ''));
+  const originNote = simulationBackend
+    ? '本次使用 SimulationModel 后端；ATE、区间和反驳是模型条件下的输出，不是现实世界因果证据。'
+    : dataSource === 'synthetic_sem'
+      ? '数据由从文本推得的图生成；ATE、区间和反驳仅用于内部一致性检查，不是现实世界因果证据。'
+      : dataSource === 'observed'
+        ? '观测来源标签未经独立核验；解释依赖所给图、测量和识别假设，结果本身不证明因果关系。'
+        : '数据来源未知或未记录，不得将估计解释为现实世界因果效应。';
 
   lines.push('# TRACE SUPER 模式分析报告');
   lines.push('');
   lines.push(`**分析模型**: ${payload.model || 'shehui-llama'}`);
   lines.push(`**分析模式**: ${payload.analysis_mode || 'super'}`);
   if (payload.text_hash) lines.push(`**文本哈希**: ${payload.text_hash}`);
-  lines.push(`**后端**: ${payload.backend || 'DoWhy'}${payload.simulation ? ' (模拟)' : ''}`);
+  lines.push(`**计算后端**: ${simulationBackend ? 'SimulationModel 回退' : payload.backend || '未记录'}`);
+  lines.push(`**数据来源**: ${dataSourceLabel}`);
+  if (dataSourceDetail) lines.push(`**来源详情**: ${dataSourceDetail}`);
+  lines.push(`**反驳范围**: ${refutationScope}`);
+  lines.push(`> ${originNote}`);
   lines.push('');
 
   // 1. 因果图摘要
   lines.push('## 1. 因果图摘要');
   lines.push(`- 概念节点: ${concepts.length}`);
-  lines.push(`- 显著因果边: ${payload.n_significant_edges || 0}`);
+  lines.push(`- 阈值筛选的候选结构边: ${payload.n_significant_edges || 0}`);
   lines.push(`- 阈值 (threshold): ${payload.threshold != null ? payload.threshold : 'N/A'}`);
   lines.push(`- 窗口大小 (window_size): ${payload.window_size != null ? payload.window_size : 'N/A'}`);
   lines.push(`- 最大概念数 (max_concepts): ${payload.max_concepts != null ? payload.max_concepts : 'N/A'}`);
@@ -578,32 +596,51 @@ function buildSuperReport(payload) {
   if (diag.concept_level_edge_count != null) lines.push(`- 概念级边数: ${diag.concept_level_edge_count}`);
   lines.push('');
 
-  // 2. Top 因果边
+  // 2. Top 候选结构信号
   if (topEdges.length > 0) {
-    lines.push('## 2. Top 因果边 (TRACE ΔNLL)');
-    lines.push('| # | 原因 | 结果 | ΔNLL | 方向 |');
+    lines.push('## 2. Top 候选结构信号 (TRACE ΔNLL)');
+    lines.push('| # | 源 | 目标 | ΔNLL | 方向 |');
     lines.push('|---|------|------|------|------|');
     topEdges.slice(0, 10).forEach((e, i) => {
       const s = typeof e.strength === 'number' ? e.strength.toFixed(3) : 'N/A';
       lines.push(`| ${i + 1} | ${e.source || '?'} | ${e.target || '?'} | ${s} | ${e.direction || '→'} |`);
     });
+    lines.push('这些是按当前文本表示和阈值筛选的候选信号，方向与强度依赖算法设定，不等于经统计检验确认的现实因果关系。');
+    lines.push('');
+  } else {
+    lines.push('## 2. TRACE 候选结构信号');
+    lines.push('未得到通过当前阈值的候选边；这不能推出文本中不存在因果结构。');
     lines.push('');
   }
 
-  // 3. 因果效应识别
-  lines.push('## 3. 因果效应识别');
+  // 3. 给定图下的识别诊断
+  lines.push('## 3. 给定图下的识别诊断');
   lines.push(`- 处理变量 (treatment): ${payload.treatment || 'N/A'}`);
   lines.push(`- 结果变量 (outcome): ${payload.outcome || 'N/A'}`);
-  lines.push(`- 可识别: ${payload.identifiable ? '✓ 是' : '✗ 否'}`);
+  const identifiableLabel = typeof payload.identifiable === 'boolean' ? (payload.identifiable ? '是' : '否') : '未记录';
+  lines.push(`- 在提供图下可识别: ${identifiableLabel}${payload.identifiable === true ? '（不验证图、测量或来源是否正确）' : payload.identifiable === false ? '（不应将估计解释为因果效应）' : '（不能据此判断）'}`);
   lines.push('');
 
   // 4. 因果效应估计
   lines.push('## 4. 因果效应估计');
   lines.push(`- 效应量 (ATE): ${payload.ate != null ? fmt(payload.ate) : 'N/A'}`);
+  const ciBoundsAvailable = Array.isArray(payload.confidence_interval) && payload.confidence_interval.length === 2
+    && payload.confidence_interval[0] != null && payload.confidence_interval[1] != null
+    && Number.isFinite(Number(payload.confidence_interval[0]))
+    && Number.isFinite(Number(payload.confidence_interval[1]))
+    && Number(payload.confidence_interval[0]) <= Number(payload.confidence_interval[1]);
+  const ciContainsZero = ciBoundsAvailable
+    && Number(payload.confidence_interval[0]) <= 0 && Number(payload.confidence_interval[1]) >= 0;
   if (Array.isArray(payload.confidence_interval) && payload.confidence_interval.length === 2) {
-    const ciLo = payload.confidence_interval[0];
-    const ciHi = payload.confidence_interval[1];
-    lines.push(`- 95% CI: [${ciLo != null ? fmt(ciLo) : 'N/A'}, ${ciHi != null ? fmt(ciHi) : 'N/A'}]`);
+    const ciLabel = ciBoundsAvailable
+      ? `[${fmt(Number(payload.confidence_interval[0]))}, ${fmt(Number(payload.confidence_interval[1]))}]`
+      : '[N/A, N/A]';
+    lines.push(`- 95% CI: ${ciLabel}`);
+    lines.push(!ciBoundsAvailable
+      ? '- 区间端点缺失或无效；无法判断区间是否包含零。'
+      : ciContainsZero
+        ? '- 区间包含零；不能据此排除零效应。'
+        : '- 区间不含零；这只是在当前估计器与统计假设下的区间结果，不验证因果识别假设。');
   }
   lines.push('');
 
@@ -611,13 +648,13 @@ function buildSuperReport(payload) {
   if (refutations.length > 0) {
     const nRefuted = refutations.filter(r => r.refuted).length;
     lines.push('## 5. 反驳测试');
-    lines.push(`- 结论: ${nRefuted}/${refutations.length} 被反驳 ${nRefuted >= 2 ? '⚠️ 效应不稳定' : '✓ 效应稳健'}`);
+    lines.push('- 判定仅说明本次指定扰动是否触发实现的反驳规则；未触发不证明估计稳健或因果假设成立。');
     lines.push('');
-    lines.push('| 反驳方法 | 新效应 | 是否反驳 | 指标 |');
+    lines.push('| 反驳方法 | 新效应 | 是否触发反驳规则 | 指标 |');
     lines.push('|---------|--------|---------|------|');
     refutations.forEach(r => {
       const ne = r.new_effect != null ? fmt(r.new_effect) : 'N/A';
-      const verdict = r.refuted ? '⚠️ 反驳' : '✓ 稳健';
+      const verdict = r.refuted ? '触发反驳规则' : '未触发反驳规则';
       const metric = r.display_metric != null ? `${r.display_label || '指标'}=${(r.display_metric * 100).toFixed(1)}%` : '—';
       lines.push(`| ${r.method || '?'} | ${ne} | ${verdict} | ${metric} |`);
     });
@@ -639,13 +676,24 @@ function buildSuperReport(payload) {
       );
     });
     lines.push('');
+    lines.push('扫描值来自当前结构模型下的反事实计算；不能直接解释为现实个体因果效应。');
   }
 
   // 7. 六战士诊断
   const warriorKeys = Object.keys(sixWarriors);
   if (warriorKeys.length > 0) {
     const deployed = warriorKeys.filter(k => sixWarriors[k] && sixWarriors[k].status === 'deployed').length;
-    lines.push('## 7. 六战士诊断');
+  lines.push('## 7. 六战士诊断');
+    const ccmCard = Array.isArray(sixWarriors)
+      ? sixWarriors.find(card => card?.warrior_id?.toLowerCase() === 'ccm')
+      : sixWarriors.ccm || sixWarriors.CCM;
+    if (ccmCard) {
+      const metrics = ccmCard.metrics || {};
+      const called = metrics.ccm_algorithm_run;
+      const callLabel = called === true ? '算法已调用' : called === false ? '算法未调用' : '调用状态未知';
+      lines.push(`- CCM: ${ccmCard.verdict || 'N/A'}；${callLabel}；运行状态 ${metrics.ccm_run_status || '未记录'}。`);
+      lines.push('- 调用、收敛与覆盖率是不同的运行信息；模型内收敛不是现实因果关系的独立证明。');
+    }
     lines.push(`- 部署: ${deployed}/${warriorKeys.length} deployed`);
     lines.push('');
     lines.push('| 战士 | 状态 | 裁决 | 关键发现 |');
@@ -713,7 +761,8 @@ function buildSuperReport(payload) {
   }
 
   lines.push('---');
-  lines.push(`_报告由 trace-engine-web SUPER 模式自动生成 · 模型: ${payload.model || 'shehui-llama'} · 模板对齐 counterfactual_bridge.report()_`);
+  lines.push('_本报告记录给定输入、图、模型和设定下的估计与运行诊断；来源标签和可识别性字段本身不验证数据、图或现实因果假设。_');
+  lines.push(`_报告由 trace-engine-web SUPER 模式自动生成 · 模型: ${payload.model || 'shehui-llama'}_`);
 
   return lines.join('\n');
 }

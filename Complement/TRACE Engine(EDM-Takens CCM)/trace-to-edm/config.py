@@ -4,9 +4,9 @@ trace-to-edm 全局配置
 三层元因果控制论桥接系统的统一配置中心。
 
 三层架构:
-  Layer 1 — Meta-SCM Parameters: 从 TRACE result.json 提取系统诊断不变量
-  Layer 2 — Secular Semantic Projection: PCA 驱动的世俗语义流形投影
-  Layer 3 — Sacred Axis Audit: 八正道神圣坐标轴的零样本探针对齐
+  Layer 1 — TRACE 模型估计与运行诊断
+  Layer 2 — 输入编码的 PCA 数值表示
+  Layer 3 — 基于指定定义文本与编码器的诠释坐标
 """
 
 import os
@@ -200,9 +200,8 @@ LAYER1_COLUMNS = [
     ("ccm_verdict",          None,                    "N/A",  "CCM 判定"),        # 计算列
     # P1 修缮 (Round 23 §审计): refutations_attempted 区分 LIGHT (0/0 未尝试) 与 DEEP/SUPER (0/3 全通过)
     ("refutations_attempted", None,                   0,      "反驳测试尝试数 (0或3)"),  # 计算列
-    # P1 修缮 (Round 23 §审计): ccm_algorithm_run 标注是否调用了真实 ccm_with_convergence
-    # 当前实现仅做启发式覆盖率, 真实 CCM 从未调用; verdict=VERIFIABLE 时为 1
-    ("ccm_algorithm_run",    None,                    0,      "真实CCM算法是否运行 (0/1)"),  # 计算列
+    # CCM 已调用标志只记录是否经过算法调用边界；不表示算法收敛或具有因果效度。
+    ("ccm_algorithm_run",    None,                    None,    "真实 CCM 是否实际调用（1=调用，0=未调用，空=旧记录无法判别）"),  # 计算列
 
     # 六战士: EDM
     ("edm_rho_high",         "six_warriors.edm.metrics.rho_high", 0, "高可预测性概念数"),
@@ -222,9 +221,9 @@ LAYER1_COLUMNS = [
     # 执行剖面
     ("total_ms",             "execution_profile.total_ms", 0, "总耗时 (毫秒)"),
 
-    # Phase 2 L1-1 修缮: 跨算法一致性度量 (计算列, json_path=None)
-    ("consensus_score",      None, 0.0, "三方因果算法共识度 [0,1]"),
-    ("consensus_direction",  None, "ambiguous", "共识方向 (positive/negative/ambiguous)"),
+    # 历史汇总字段：离散度摘要与 ATE 符号标签，不表示算法共识。
+    ("consensus_score",      None, 0.0, "异质归一化数值的离散度摘要（不是算法共识或有效性评分）"),
+    ("consensus_direction",  None, "ambiguous", "ATE 符号与阈值标签（不是跨算法方向确认）"),
 ]
 
 # ── Layer 2: 世俗语义投影列 ─────────────────────────────────
